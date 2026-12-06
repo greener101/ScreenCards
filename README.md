@@ -1,0 +1,62 @@
+# ScreenCards
+
+ScreenCards is a lightweight open-source Windows screenshot utility. Capture a rectangular area, keep the result in a temporary floating card, and drag the saved image directly into another application.
+
+## Features
+
+- configurable global capture hotkey;
+- multi-monitor area selection with a high-contrast cursor;
+- PNG, JPEG and BMP output with configurable JPEG quality;
+- automatic clipboard copy and configurable save folder;
+- floating cards with drag-as-file, pin/unpin, close and optional auto-hide;
+- one system-tray icon and no taskbar clutter;
+- optional launch with Windows;
+- Stable/Beta updates from GitHub Releases with SHA-256 verification.
+
+## Requirements
+
+- Windows 10 or Windows 11;
+- .NET 9 SDK only when building from source. Published self-contained releases do not require a separate .NET installation.
+
+## Build
+
+```powershell
+dotnet build .\ScreenCards.csproj -c Release
+```
+
+Run the framework-dependent development build:
+
+```powershell
+.\bin\Release\net9.0-windows\ScreenCards.exe
+```
+
+Create the self-contained release:
+
+```powershell
+dotnet publish .\ScreenCards.csproj -c Release -r win-x64 --self-contained true `
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+  -p:PublishTrimmed=false -o .\publish
+```
+
+## Publishing a GitHub release
+
+1. Update `AppVersion.cs` and the version properties in `ScreenCards.csproj`.
+2. Build and test the self-contained release.
+3. Create a tag such as `v0.1.0-beta.14` for Beta or `v0.1.0` for Stable.
+4. Create a GitHub Release for that tag. Mark Beta builds as a prerelease.
+5. Upload the self-contained executable with the exact asset name `ScreenCards.exe`.
+6. Also publish the complete release archive containing `LICENSE`, `BINARY-DISTRIBUTION-NOTICE.md`, and the `licenses/dotnet` files.
+
+The in-app updater only installs an asset named `ScreenCards.exe`. It verifies the asset size and the `sha256:` digest returned by GitHub before replacing the current executable.
+
+## Repository
+
+[github.com/greener101/ScreenCards](https://github.com/greener101/ScreenCards)
+
+## Licensing
+
+ScreenCards source code and original project assets are licensed under the [MIT License](LICENSE), allowing personal and commercial use, modification and redistribution.
+
+Self-contained Windows builds include Microsoft .NET components under separate terms. See [Dependencies and licensing](DEPENDENCIES.md) and [Binary distribution notice](BINARY-DISTRIBUTION-NOTICE.md).
+
+Copyright © 2026 DM & AI — [upgreener@gmail.com](mailto:upgreener@gmail.com)

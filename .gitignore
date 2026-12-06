@@ -1,0 +1,13 @@
+bin/
+obj/
+publish*/
+release*/
+.vs/
+.idea/
+*.user
+*.suo
+*.tmp
+*.log
+in/
+tools/IconBuilder/bin/
+tools/IconBuilder/obj/

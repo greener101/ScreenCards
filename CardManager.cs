@@ -1,0 +1,86 @@
+using System.Drawing;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
+
+namespace ScreenCards;
+
+internal sealed class CardManager
+{
+    private readonly List<(CardWindow Window, Rectangle ScreenBounds)> _cards = [];
+    private bool _cardsVisible = true;
+
+    public void Add(string path, Rectangle screenBounds, int autoCloseSeconds, bool alwaysOnTop)
+    {
+        var card = new CardWindow(path, autoCloseSeconds, alwaysOnTop);
+        _cards.Add((card, screenBounds));
+        card.CardClosed += (_, _) =>
+        {
+            _cards.RemoveAll(item => ReferenceEquals(item.Window, card));
+            Arrange(screenBounds);
+        };
+        card.Show();
+        card.Activate();
+        MoveToTargetMonitor(card, screenBounds);
+        Arrange(screenBounds);
+        card.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,
+            new Action(() => Arrange(screenBounds)));
+    }
+
+    private void Arrange(Rectangle targetScreen)
+    {
+        var screen = Forms.Screen.AllScreens.FirstOrDefault(s => s.Bounds == targetScreen)
+                     ?? Forms.Screen.FromPoint(new System.Drawing.Point(targetScreen.Left + 1, targetScreen.Top + 1));
+        var work = screen.WorkingArea;
+        const int gap = 14;
+        var x = work.Right - gap;
+        var y = work.Top + gap;
+        var columnWidth = 0;
+
+        foreach (var item in _cards.Where(c => c.ScreenBounds == targetScreen && !c.Window.IsManuallyPlaced))
+        {
+            var window = item.Window;
+            var hwnd = new WindowInteropHelper(window).Handle;
+            NativeMethods.GetWindowRect(hwnd, out var rectangle);
+            var width = Math.Max(1, rectangle.Right - rectangle.Left);
+            var height = Math.Max(1, rectangle.Bottom - rectangle.Top);
+            columnWidth = Math.Max(columnWidth, width);
+
+            if (y + height > work.Bottom - gap)
+            {
+                x -= columnWidth + gap;
+                y = work.Top + gap;
+                columnWidth = width;
+            }
+
+            NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x - width, y, 0, 0,
+                NativeMethods.SwpNoActivate | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoSize);
+            y += height + gap;
+        }
+    }
+
+    private static void MoveToTargetMonitor(CardWindow window, Rectangle targetScreen)
+    {
+        var screen = Forms.Screen.AllScreens.FirstOrDefault(s => s.Bounds == targetScreen)
+                     ?? Forms.Screen.FromPoint(new System.Drawing.Point(targetScreen.Left + 1, targetScreen.Top + 1));
+        var hwnd = new WindowInteropHelper(window).Handle;
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, screen.WorkingArea.Left + 14, screen.WorkingArea.Top + 14, 0, 0,
+            NativeMethods.SwpNoActivate | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoSize);
+    }
+
+    public void ToggleVisibility()
+    {
+        _cardsVisible = !_cardsVisible;
+        foreach (var card in _cards)
+        {
+            if (_cardsVisible) card.Window.Show();
+            else card.Window.Hide();
+        }
+    }
+
+    public void CloseAll()
+    {
+        foreach (var card in _cards.ToArray()) card.Window.Close();
+        _cards.Clear();
+    }
+}
