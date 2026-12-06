@@ -78,7 +78,7 @@ internal static class UpdateManager
             if (release == null)
             {
                 if (manual) Show(owner,
-                    "No compatible release was found. Publish a GitHub Release containing an asset named ScreenCards.exe.",
+                    "No compatible release was found. The release must contain the versioned ScreenCards executable.",
                     "ScreenCards Updates", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -146,10 +146,12 @@ internal static class UpdateManager
             catch (FormatException) { continue; }
 
             ReleaseAsset? selectedAsset = null;
+            var expectedAssetName = $"ScreenCards_{tag.TrimStart('v', 'V')}.exe";
             foreach (var asset in release.GetProperty("assets").EnumerateArray())
             {
                 var name = asset.GetProperty("name").GetString() ?? string.Empty;
-                if (!name.Equals("ScreenCards.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!name.Equals(expectedAssetName, StringComparison.OrdinalIgnoreCase) &&
+                    !name.Equals("ScreenCards.exe", StringComparison.OrdinalIgnoreCase)) continue;
                 var url = asset.GetProperty("browser_download_url").GetString();
                 var digest = asset.TryGetProperty("digest", out var digestElement) ? digestElement.GetString() : null;
                 if (url == null || digest == null) continue;

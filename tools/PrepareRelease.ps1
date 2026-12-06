@@ -6,6 +6,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?$') {
+    throw "Unsupported release version: $Version"
+}
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 if ([string]::IsNullOrWhiteSpace($PublishDirectory)) {
     $PublishDirectory = Join-Path $projectRoot "publish"
@@ -18,20 +21,45 @@ $executable = Join-Path $PublishDirectory "ScreenCards.exe"
 $license = Join-Path $PublishDirectory "LICENSE"
 $binaryNotice = Join-Path $PublishDirectory "BINARY-DISTRIBUTION-NOTICE.md"
 $dotnetLicenses = Join-Path $PublishDirectory "licenses"
+$thirdPartyNotices = Join-Path $dotnetLicenses "dotnet\THIRD-PARTY-NOTICES.txt"
 
-foreach ($requiredPath in @($executable, $license, $binaryNotice, $dotnetLicenses)) {
+foreach ($requiredPath in @($executable, $license, $binaryNotice, $dotnetLicenses, $thirdPartyNotices)) {
     if (-not (Test-Path -LiteralPath $requiredPath)) {
         throw "Required release input is missing: $requiredPath"
     }
 }
 
+if (Test-Path -LiteralPath $uploadDirectory) {
+    Remove-Item -LiteralPath $uploadDirectory -Recurse -Force
+}
 New-Item -ItemType Directory -Path $uploadDirectory -Force | Out-Null
-$releaseExecutable = Join-Path $uploadDirectory "ScreenCards.exe"
-$portableArchive = Join-Path $uploadDirectory "ScreenCards-portable-win-x64.zip"
+
+$releaseExecutableName = "ScreenCards_$Version.exe"
+$portableArchiveName = "ScreenCards_${Version}_portable_win-x64.zip"
+$releaseExecutable = Join-Path $uploadDirectory $releaseExecutableName
+$portableArchive = Join-Path $uploadDirectory $portableArchiveName
+$releaseLicense = Join-Path $uploadDirectory "LICENSE.txt"
+$releaseNotices = Join-Path $uploadDirectory "THIRD-PARTY-NOTICES.txt"
+$versionFile = Join-Path $uploadDirectory "version.json"
 Copy-Item -LiteralPath $executable -Destination $releaseExecutable -Force
+Copy-Item -LiteralPath $license -Destination $releaseLicense -Force
+Copy-Item -LiteralPath $thirdPartyNotices -Destination $releaseNotices -Force
 Compress-Archive -LiteralPath $executable, $license, $binaryNotice, $dotnetLicenses -DestinationPath $portableArchive -Force
 
-$hashLines = foreach ($file in @($releaseExecutable, $portableArchive)) {
+$versionParts = $Version -split '-'
+$channel = if ($versionParts.Count -gt 1) { ($versionParts[1] -split '\.')[0] } else { "stable" }
+$build = if ($versionParts.Count -gt 1) { [int](($versionParts[1] -split '\.')[-1]) } else { 0 }
+[ordered]@{
+    product = "ScreenCards"
+    version = $versionParts[0]
+    channel = $channel
+    build = $build
+    tag = "v$Version"
+    executable = $releaseExecutableName
+    portable = $portableArchiveName
+} | ConvertTo-Json | Set-Content -LiteralPath $versionFile -Encoding utf8
+
+$hashLines = foreach ($file in @($releaseExecutable, $portableArchive, $releaseLicense, $releaseNotices, $versionFile)) {
     $hash = Get-FileHash -LiteralPath $file -Algorithm SHA256
     "{0}  {1}" -f $hash.Hash.ToLowerInvariant(), [System.IO.Path]::GetFileName($file)
 }
