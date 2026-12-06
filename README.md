@@ -47,6 +47,14 @@ dotnet publish .\ScreenCards.csproj -c Release -r win-x64 --self-contained true 
 5. Upload the self-contained executable with the exact asset name `ScreenCards.exe`.
 6. Also publish the complete release archive containing `LICENSE`, `BINARY-DISTRIBUTION-NOTICE.md`, and the `licenses/dotnet` files.
 
+To prepare the upload folder automatically after publishing:
+
+```powershell
+.\tools\PrepareRelease.ps1 -Version "0.1.0-beta.14" -PublishDirectory ".\publish"
+```
+
+The generated files appear in `release\v0.1.0-beta.14\upload`. Select everything in that `upload` folder and drag it directly into the GitHub Release assets area. Release notes are stored one level above it.
+
 The in-app updater only installs an asset named `ScreenCards.exe`. It verifies the asset size and the `sha256:` digest returned by GitHub before replacing the current executable.
 
 ## Repository
