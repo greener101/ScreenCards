@@ -7,6 +7,9 @@ namespace ScreenCards;
 
 internal sealed class CardManager
 {
+    private const int SideGap = 14;
+    private const int TopGap = 30;
+
     private readonly List<(CardWindow Window, Rectangle ScreenBounds)> _cards = [];
     private bool _cardsVisible = true;
 
@@ -32,9 +35,8 @@ internal sealed class CardManager
         var screen = Forms.Screen.AllScreens.FirstOrDefault(s => s.Bounds == targetScreen)
                      ?? Forms.Screen.FromPoint(new System.Drawing.Point(targetScreen.Left + 1, targetScreen.Top + 1));
         var work = screen.WorkingArea;
-        const int gap = 14;
-        var x = work.Right - gap;
-        var y = work.Top + gap;
+        var x = work.Right - SideGap;
+        var y = work.Top + TopGap;
         var columnWidth = 0;
 
         foreach (var item in _cards.Where(c => c.ScreenBounds == targetScreen && !c.Window.IsManuallyPlaced))
@@ -46,16 +48,16 @@ internal sealed class CardManager
             var height = Math.Max(1, rectangle.Bottom - rectangle.Top);
             columnWidth = Math.Max(columnWidth, width);
 
-            if (y + height > work.Bottom - gap)
+            if (y + height > work.Bottom - SideGap)
             {
-                x -= columnWidth + gap;
-                y = work.Top + gap;
+                x -= columnWidth + SideGap;
+                y = work.Top + TopGap;
                 columnWidth = width;
             }
 
             NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x - width, y, 0, 0,
                 NativeMethods.SwpNoActivate | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoSize);
-            y += height + gap;
+            y += height + SideGap;
         }
     }
 
@@ -64,7 +66,7 @@ internal sealed class CardManager
         var screen = Forms.Screen.AllScreens.FirstOrDefault(s => s.Bounds == targetScreen)
                      ?? Forms.Screen.FromPoint(new System.Drawing.Point(targetScreen.Left + 1, targetScreen.Top + 1));
         var hwnd = new WindowInteropHelper(window).Handle;
-        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, screen.WorkingArea.Left + 14, screen.WorkingArea.Top + 14, 0, 0,
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, screen.WorkingArea.Left + SideGap, screen.WorkingArea.Top + TopGap, 0, 0,
             NativeMethods.SwpNoActivate | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoSize);
     }
 

@@ -42,7 +42,7 @@ dotnet publish .\ScreenCards.csproj -c Release -r win-x64 --self-contained true 
 
 1. Update `AppVersion.cs` and the version properties in `ScreenCards.csproj`.
 2. Build and test the self-contained release.
-3. Create a tag such as `v1.0.0-beta.14` for Beta or `v1.0.0` for Stable.
+3. Create a tag such as `v1.0.0-beta.15` for Beta or `v1.0.0` for Stable.
 4. Create a GitHub Release for that tag. Mark Beta builds as a prerelease.
 5. Upload every file prepared in the release `upload` folder.
 6. Keep the generated versioned filenames unchanged so the built-in updater can identify the executable.
@@ -50,12 +50,12 @@ dotnet publish .\ScreenCards.csproj -c Release -r win-x64 --self-contained true 
 To prepare the upload folder automatically after publishing:
 
 ```powershell
-.\tools\PrepareRelease.ps1 -Version "1.0.0-beta.14" -PublishDirectory ".\publish"
+.\tools\PrepareRelease.ps1 -Version "1.0.0-beta.15" -PublishDirectory ".\publish"
 ```
 
-The generated files appear in `release\v1.0.0-beta.14\upload`. The folder contains the versioned executable and portable archive, `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `version.json`, and `SHA256SUMS.txt`. Select everything in that folder and drag it directly into the GitHub Release assets area. Release notes are stored one level above it.
+The generated files appear in `release\v1.0.0-beta.15\upload`. The folder contains the versioned executable and portable archive, `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `version.json`, and `SHA256SUMS.txt`. Select everything in that folder and drag it directly into the GitHub Release assets area. Release notes are stored one level above it.
 
-The in-app updater installs the executable matching the release tag, for example `ScreenCards_1.0.0-beta.14.exe`. It verifies the asset size and the `sha256:` digest returned by GitHub before replacing the current executable.
+The in-app updater installs the executable matching the release tag, for example `ScreenCards_1.0.0-beta.15.exe`. It verifies the asset size and the `sha256:` digest returned by GitHub before replacing the current executable.
 
 ## Repository
 
