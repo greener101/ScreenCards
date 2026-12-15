@@ -54,6 +54,7 @@ internal sealed class SettingsWindow : Window
         ResizeMode = ResizeMode.CanResizeWithGrip;
         WindowStartupLocation = WindowStartupLocation.Manual;
         ShowInTaskbar = false;
+        ShowActivated = true;
         SourceInitialized += (_, _) => MoveToTargetMonitor();
         Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, CenterOnTargetMonitor);
 
@@ -375,7 +376,7 @@ internal sealed class SettingsWindow : Window
 
     private static TextBox StyledTextBox(string value)
     {
-        var control = new TextBox { Text = value, Height = 34, VerticalContentAlignment = VerticalAlignment.Center };
+        var control = new TextBox { Text = value, Height = 38, VerticalContentAlignment = VerticalAlignment.Center };
         control.SetResourceReference(StyleProperty, "ScreenTextBoxStyle");
         return control;
     }
