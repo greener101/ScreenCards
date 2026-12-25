@@ -30,6 +30,14 @@
   - Save the changes to the same screenshot file and refresh the card preview.
   - If the user returns to the card with unsaved edits, let them save, discard, or continue editing.
 
+### Editor improvements
+
+- [x] Improve the crop preview. Dim the image outside the selection and keep the selected area bright inside a visible frame. Resize the selection using the four corner handles or drag it from the inside to move it. Apply by double-clicking the selection or using `Apply crop`.
+- [x] Add a 1 px pencil width. Keep the preset swatches, add a color wheel with brightness control, and show the active color's six-digit HEX code beside the palette button. Allow editing the code in the palette.
+- [x] Add a text tool with Cyrillic input, placement on the image, and standard fonts installed on the system.
+- [x] Replace the brush with an eraser that erases the image and annotations along its stroke down to white.
+- [x] Add circle, square, triangle, and star tools with configurable outline color and width. Preview shapes as vectors and rasterize them when placed.
+
 ## Updates and releases
 
 - [x] Connect the `Check for updates` button to GitHub Releases.

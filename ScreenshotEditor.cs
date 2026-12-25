@@ -12,22 +12,21 @@ using Forms = System.Windows.Forms;
 
 namespace ScreenCards;
 
-internal sealed class ScreenshotEditor : Window
+internal sealed partial class ScreenshotEditor : Window
 {
-    private enum Tool { Pencil, Brush, Crop }
+    private enum Tool { Pencil, Eraser, Crop, Text, Circle, Square, Triangle, Star }
 
     private readonly string _path;
     private readonly int _quality;
     private readonly Canvas _canvas = new() { ClipToBounds = true, Background = Brushes.Transparent };
     private readonly Image _image = new() { Stretch = Stretch.Fill };
     private readonly Stack<Action> _undo = new();
-    private readonly ComboBox _width = new() { ItemsSource = new[] { 2, 4, 8, 16, 24, 40 }, SelectedIndex = 1, Width = 60 };
+    private readonly ComboBox _width = new() { ItemsSource = new[] { 1, 2, 4, 8, 16, 24, 40 }, SelectedIndex = 2, Width = 60 };
     private readonly Ellipse _colorSwatch = new() { Width = 19, Height = 19, Stroke = Brushes.SlateGray, StrokeThickness = 1 };
     private readonly Button _apply = ToolButton("Apply crop", "M4,10 L8,14 16,6", true);
     private readonly Button _cancel = ToolButton("Cancel crop", "M5,5 L15,15 M15,5 L5,15");
     private readonly Button _save = ToolButton("Save", "M4,3 H14 L17,6 V17 H3 V3 Z M6,3 V8 H13 V3 M6,17 V11 H14 V17", true, true);
     private readonly Button _undoButton = ToolButton("Undo", "M8,4 L3,9 8,14 M3,9 H12 A4,4 0 0 1 12,17 H9");
-    private readonly Rectangle _selection = new() { Fill = new SolidColorBrush(Color.FromArgb(65, 0, 155, 195)), Stroke = Brushes.White };
     private Tool _activeTool;
     private BitmapSource _bitmap;
     private Color _ink = Colors.Crimson;
@@ -71,14 +70,22 @@ internal sealed class ScreenshotEditor : Window
         ShowBitmap(bitmap);
         _canvas.Cursor = Cursors.Cross;
         _canvas.MouseLeftButtonDown += StartGesture;
-        _canvas.MouseMove += (_, e) => ExtendGesture(e.GetPosition(_canvas));
+        _canvas.MouseMove += (_, e) =>
+        {
+            var point = e.GetPosition(_canvas);
+            if (_canvas.IsMouseCaptured) ExtendGesture(point);
+            else UpdateEditorCursor(point);
+        };
         _canvas.MouseLeftButtonUp += FinishGesture;
         _canvas.LostMouseCapture += (_, _) =>
         {
             if (_stroke != null) _canvas.Children.Remove(_stroke);
             _stroke = null;
+            CancelShapePreview();
         };
-        layout.Children.Add(new Viewbox { Child = _canvas, Stretch = Stretch.Uniform, Margin = new Thickness(12) });
+        var view = new Viewbox { Child = _canvas, Stretch = Stretch.Uniform, Margin = new Thickness(12) };
+        view.SizeChanged += (_, _) => UpdateCropOverlay();
+        layout.Children.Add(view);
         Content = layout;
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Save, (_, _) => Save(), (_, e) => e.CanExecute = _undo.Count > 0));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Undo, (_, _) => Undo(), (_, e) => e.CanExecute = _undo.Count > 0));
@@ -90,7 +97,7 @@ internal sealed class ScreenshotEditor : Window
         _image.Source = bitmap;
         _canvas.Width = _image.Width = bitmap.PixelWidth;
         _canvas.Height = _image.Height = bitmap.PixelHeight;
-        _selection.StrokeThickness = Math.Max(2, bitmap.PixelWidth / 600.0);
+        UpdateCropOverlay();
     }
 
     private UIElement BuildToolbar()
@@ -101,26 +108,37 @@ internal sealed class ScreenshotEditor : Window
         toolbar.Children.Add(Group(back));
 
         var pencil = ToolButton("Pencil", "M3,17 L4,12 13,3 17,7 8,16 Z M11,5 L15,9");
-        var brush = ToolButton("Brush", "M8,12 L14,3 Q16,1 17,4 L12,13 Z M8,12 Q4,10 4,14 Q4,16 2,17 Q9,19 12,13");
+        var eraser = ToolButton("Eraser", "M3,11 L11,3 17,9 9,17 H7 Z M6,8 L12,14");
         var crop = ToolButton("Crop", "M5,2 V15 H18 M2,5 H15 V18");
-        var tools = new Dictionary<Tool, Button> { [Tool.Pencil] = pencil, [Tool.Brush] = brush, [Tool.Crop] = crop };
+        var text = ToolButton("Text", "M3,5 V3 H17 V5 M10,3 V17 M7,17 H13");
+        var circle = ToolButton("Circle", "M10,3 A7,7 0 1 1 10,17 A7,7 0 1 1 10,3");
+        var square = ToolButton("Square", "M3,3 H17 V17 H3 Z");
+        var triangle = ToolButton("Triangle", "M10,3 L18,17 H2 Z");
+        var star = ToolButton("Star", "M10,2 L12,7 18,8 14,12 15,18 10,15 5,18 6,12 2,8 8,7 Z");
+        var tools = new Dictionary<Tool, Button>
+        {
+            [Tool.Pencil] = pencil, [Tool.Eraser] = eraser, [Tool.Crop] = crop, [Tool.Text] = text,
+            [Tool.Circle] = circle, [Tool.Square] = square, [Tool.Triangle] = triangle, [Tool.Star] = star
+        };
         var color = ToolButton("Color");
         color.Content = _colorSwatch;
         _colorSwatch.Fill = new SolidColorBrush(_ink);
-        ConfigurePalette(color);
+        var hexLabel = ConfigurePalette(color);
         _width.SetResourceReference(StyleProperty, "ScreenComboStyle");
         _width.Height = 36;
         _width.ToolTip = "Stroke width in image pixels";
         AutomationProperties.SetName(_width, "Stroke width in image pixels");
 
         var cropActions = Group(_apply, _cancel);
-        var drawingOptions = Group(color, _width);
+        var drawingOptions = Group(color, hexLabel, _width);
+        var textOptions = BuildTextOptions();
         foreach (var pair in tools)
             pair.Value.Click += (_, _) => SelectTool(pair.Key);
         void SelectTool(Tool tool)
         {
-            if (_activeTool != tool) ClearCrop();
             _activeTool = tool;
+            ClearCrop();
+            UpdateEditorCursor(new Point(-1, -1));
             foreach (var pair in tools)
             {
                 bool selected = pair.Key == tool;
@@ -130,11 +148,16 @@ internal sealed class ScreenshotEditor : Window
                 AutomationProperties.SetHelpText(pair.Value, selected ? "Selected tool" : "");
             }
             drawingOptions.Visibility = tool == Tool.Crop ? Visibility.Collapsed : Visibility.Visible;
+            color.Visibility = hexLabel.Visibility = tool == Tool.Eraser ? Visibility.Collapsed : Visibility.Visible;
+            _width.Visibility = tool == Tool.Text ? Visibility.Collapsed : Visibility.Visible;
+            textOptions.Visibility = tool == Tool.Text ? Visibility.Visible : Visibility.Collapsed;
             cropActions.Visibility = tool == Tool.Crop ? Visibility.Visible : Visibility.Collapsed;
         }
         SelectTool(Tool.Pencil);
-        toolbar.Children.Add(Group(pencil, brush, crop));
+        toolbar.Children.Add(Group(pencil, eraser, text, crop));
+        toolbar.Children.Add(Group(circle, square, triangle, star));
         toolbar.Children.Add(drawingOptions);
+        toolbar.Children.Add(textOptions);
         toolbar.Children.Add(cropActions);
         toolbar.Children.Add(Group(_undoButton, _save));
         return new Border
@@ -149,7 +172,7 @@ internal sealed class ScreenshotEditor : Window
         };
     }
 
-    private void ConfigurePalette(Button color)
+    private Label ConfigurePalette(Button color)
     {
         var content = new StackPanel();
         var swatches = new UniformGrid { Columns = 6, Margin = new Thickness(0, 0, 0, 8) };
@@ -164,14 +187,20 @@ internal sealed class ScreenshotEditor : Window
             }
         };
         var hex = new TextBox { Width = 92, Height = 36, ToolTip = "Custom color in #RRGGBB format", MaxLength = 7 };
+        var hexLabel = new Label { Padding = new Thickness(2, 0, 4, 0), VerticalContentAlignment = VerticalAlignment.Center };
+        string HexCode() => $"#{_ink.R:X2}{_ink.G:X2}{_ink.B:X2}";
+        hexLabel.Content = HexCode();
         AutomationProperties.SetName(hex, "Custom hex color");
         hex.SetResourceReference(StyleProperty, "ScreenTextBoxStyle");
         void SetInk(Color value)
         {
             _ink = value;
             _colorSwatch.Fill = new SolidColorBrush(value);
+            hexLabel.Content = HexCode();
+            hex.Text = HexCode();
             popup.IsOpen = false;
         }
+        content.Children.Insert(0, BuildColorWheel(value => hex.Text = $"#{value.R:X2}{value.G:X2}{value.B:X2}"));
         foreach (var name in new[] { "Crimson", "Orange", "Gold", "LimeGreen", "DeepSkyBlue", "RoyalBlue",
                      "BlueViolet", "HotPink", "White", "Silver", "DimGray", "Black" })
         {
@@ -202,9 +231,10 @@ internal sealed class ScreenshotEditor : Window
         content.Children.Add(Group(hex, apply));
         color.Click += (_, _) =>
         {
-            hex.Text = $"#{_ink.R:X2}{_ink.G:X2}{_ink.B:X2}";
+            hex.Text = HexCode();
             popup.IsOpen = true;
         };
+        return hexLabel;
     }
 
     private static StackPanel Group(params Control[] controls)
@@ -249,18 +279,29 @@ internal sealed class ScreenshotEditor : Window
 
     private void StartGesture(object sender, MouseButtonEventArgs e)
     {
-        if (!_canvas.CaptureMouse()) return;
-        _start = Clamp(e.GetPosition(_canvas));
+        var point = Clamp(e.GetPosition(_canvas));
+        if (_activeTool == Tool.Text)
+        {
+            PlaceText(point);
+            return;
+        }
         if (_activeTool == Tool.Crop)
         {
-            ClearCrop();
+            StartCropGesture(point, e.ClickCount);
+            return;
+        }
+        if (!_canvas.CaptureMouse()) return;
+        _start = point;
+        if (_activeTool != Tool.Pencil && _activeTool != Tool.Eraser)
+        {
+            BeginShapePreview();
             return;
         }
         double width = (int)_width.SelectedItem;
         _stroke = new Polyline
         {
-            Stroke = new SolidColorBrush(_ink),
-            StrokeThickness = _activeTool == Tool.Brush ? width * 2 : width,
+            Stroke = _activeTool == Tool.Eraser ? Brushes.White : new SolidColorBrush(_ink),
+            StrokeThickness = width,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
@@ -279,33 +320,39 @@ internal sealed class ScreenshotEditor : Window
         }
         else if (_activeTool == Tool.Crop)
         {
-            var rect = new Rect(_start, point);
-            _crop = rect;
-            Canvas.SetLeft(_selection, rect.X);
-            Canvas.SetTop(_selection, rect.Y);
-            _selection.Width = rect.Width;
-            _selection.Height = rect.Height;
-            if (!_canvas.Children.Contains(_selection)) _canvas.Children.Add(_selection);
-            _apply.IsEnabled = rect.Width >= 1 && rect.Height >= 1;
-            _cancel.IsEnabled = true;
+            ExtendCropGesture(point);
         }
+        else UpdateShapePreview(point);
     }
 
     private void FinishGesture(object sender, MouseButtonEventArgs e)
     {
         if (!_canvas.IsMouseCaptured) return;
         ExtendGesture(e.GetPosition(_canvas));
-        if (_stroke is { } stroke) _undo.Push(() => _canvas.Children.Remove(stroke));
+        if (_stroke is { } stroke)
+        {
+            if (_activeTool == Tool.Eraser)
+            {
+                var erased = RenderImage();
+                _canvas.Children.Remove(stroke);
+                ReplaceBitmap(erased);
+            }
+            else
+            {
+                _undo.Push(() => _canvas.Children.Remove(stroke));
+            }
+        }
         _stroke = null;
+        CommitShape();
         _canvas.ReleaseMouseCapture();
         UpdateActions();
     }
 
     private void ClearCrop()
     {
-        _canvas.Children.Remove(_selection);
         _crop = null;
         _apply.IsEnabled = _cancel.IsEnabled = false;
+        UpdateCropOverlay();
     }
 
     private void ApplyCrop()
@@ -315,10 +362,15 @@ internal sealed class ScreenshotEditor : Window
         var bounds = new Int32Rect(x, y, (int)Math.Ceiling(rect.Right) - x, (int)Math.Ceiling(rect.Bottom) - y);
         var cropped = new CroppedBitmap(RenderImage(), bounds);
         ClearCrop();
+        ReplaceBitmap(cropped);
+    }
+
+    private void ReplaceBitmap(BitmapSource bitmap)
+    {
         var previous = _bitmap;
         var strokes = _canvas.Children.OfType<Polyline>().ToArray();
         foreach (var stroke in strokes) _canvas.Children.Remove(stroke);
-        ShowBitmap(cropped);
+        ShowBitmap(bitmap);
         _undo.Push(() =>
         {
             ShowBitmap(previous);
@@ -327,10 +379,10 @@ internal sealed class ScreenshotEditor : Window
         UpdateActions();
     }
 
-    private BitmapSource RenderImage()
+    private BitmapSource RenderImage(GeometryDrawing? annotation = null)
     {
         var strokes = _canvas.Children.OfType<Polyline>().ToArray();
-        if (strokes.Length == 0) return _bitmap;
+        if (strokes.Length == 0 && annotation == null) return _bitmap;
         var drawing = new DrawingVisual();
         using (var context = drawing.RenderOpen())
         {
@@ -349,6 +401,7 @@ internal sealed class ScreenshotEditor : Window
                 }
                 context.DrawGeometry(null, pen, geometry);
             }
+            if (annotation != null) context.DrawDrawing(annotation);
         }
         var result = new RenderTargetBitmap(_bitmap.PixelWidth, _bitmap.PixelHeight, 96, 96, PixelFormats.Pbgra32);
         result.Render(drawing);
