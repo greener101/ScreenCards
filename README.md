@@ -53,7 +53,7 @@ To prepare the upload folder automatically after publishing:
 .\tools\PrepareRelease.ps1 -Version "1.0.0-beta.15" -PublishDirectory ".\publish"
 ```
 
-The generated files appear in the release version's `upload` folder. Every release includes a portable ZIP and a gzip-compressed Windows executable (`ScreenCards_<version>.exe.gz`), plus `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `version.json`, and `SHA256SUMS.txt`. Use `-PortableOnly` to omit the standalone EXE. Upload everything in that folder as GitHub Release assets. Release notes are stored one level above it.
+The generated files appear in the release version's `upload` folder. The standard package includes a directly runnable Windows executable (`ScreenCards_<version>.exe`) and a portable ZIP, plus `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `version.json`, and `SHA256SUMS.txt`. Upload everything in that folder as GitHub Release assets. Release notes are stored one level above it.
 
 The in-app updater installs the executable matching the release tag, for example `ScreenCards_1.0.0-beta.15.exe`. It verifies the asset size and the `sha256:` digest returned by GitHub before replacing the current executable.
 
