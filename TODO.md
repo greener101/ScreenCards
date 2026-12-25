@@ -38,6 +38,18 @@
 - [x] Replace the brush with an eraser that erases the image and annotations along its stroke down to white.
 - [x] Add circle, square, triangle, and star tools with configurable outline color and width. Preview shapes as vectors and rasterize them when placed.
 
+### Editor refinements
+
+- [x] Keep the opposite corner fixed when a crop handle is dragged. Capture the pointer offset before mouse capture and keep moving the entire selection when starting from the interior.
+- [x] Offer Circle, Square, Triangle, and Star in one Shapes menu and show the selected shape's icon on the button.
+- [x] Show a single color swatch on the toolbar. Its popup offers 12 presets and six saved custom slots, plus a palette-icon button for the color wheel.
+- [x] Draw shapes outward from their center. The first point fixes the center and dragging grows the live preview around it.
+- [x] Type directly into a movable dashed box on the screenshot, change its font, and commit the text to the image when switching tools.
+
+### Card controls
+
+- [x] Add an `Open screenshots folder` icon in the card's upper-left corner that opens the containing folder in Windows Explorer.
+
 ## Updates and releases
 
 - [x] Connect the `Check for updates` button to GitHub Releases.

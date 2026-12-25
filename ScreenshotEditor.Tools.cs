@@ -18,7 +18,15 @@ internal sealed partial class ScreenshotEditor
     private CropHit _cropDrag;
     private Rect _cropBeforeDrag;
     private ShapePath? _shapePreview;
-    private readonly TextBox _text = new() { Width = 150, Height = 36, ToolTip = "Enter text, then click the image to place it" };
+    private readonly TextBox _text = new()
+    {
+        AcceptsReturn = true, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+        Padding = new Thickness(0), HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, CaretBrush = Brushes.DeepSkyBlue
+    };
+    private Grid? _textLayer;
+    private Point _textDragStart;
+    private Point _textDragOrigin;
     private readonly ComboBox _font = new() { Width = 112, Height = 36, ToolTip = "Font family" };
     private readonly ComboBox _fontSize = new() { Width = 66, Height = 36, ToolTip = "Text size in image pixels" };
 
@@ -44,10 +52,19 @@ internal sealed partial class ScreenshotEditor
     private CropHit HitCrop(Point point)
     {
         if (_crop is not { Width: >= 1, Height: >= 1 } rect) return CropHit.Outside;
-        double radius = Math.Min(9 * CropUnit, Math.Min(rect.Width, rect.Height) / 3);
+        double radius = 11 * CropUnit;
+        var nearest = CropHit.Outside;
+        double distance = double.PositiveInfinity;
         foreach (var corner in CropCorners(rect))
-            if (Math.Abs(corner.Point.X - point.X) <= radius && Math.Abs(corner.Point.Y - point.Y) <= radius)
-                return corner.Hit;
+        {
+            var delta = corner.Point - point;
+            if (Math.Abs(delta.X) > radius || Math.Abs(delta.Y) > radius || delta.LengthSquared >= distance) continue;
+            nearest = corner.Hit;
+            distance = delta.LengthSquared;
+        }
+        if (nearest != CropHit.Outside && (!rect.Contains(point) ||
+            distance <= Math.Pow(Math.Min(radius, Math.Min(rect.Width, rect.Height) * 0.45), 2)))
+            return nearest;
         return rect.Contains(point) ? CropHit.Inside : CropHit.Outside;
     }
 
@@ -70,15 +87,15 @@ internal sealed partial class ScreenshotEditor
     private void StartCropGesture(Point point, int clicks)
     {
         _cropDrag = HitCrop(point);
-        if (clicks == 2 && _cropDrag != CropHit.Outside)
+        if (clicks == 2 && _cropDrag == CropHit.Inside)
         {
             ApplyCrop();
             UpdateEditorCursor(point);
             return;
         }
-        if (!_canvas.CaptureMouse()) return;
         _start = point;
         _cropBeforeDrag = _crop ?? Rect.Empty;
+        if (!_canvas.CaptureMouse()) return;
         if (_cropDrag == CropHit.Outside) ClearCrop();
     }
 
@@ -94,7 +111,7 @@ internal sealed partial class ScreenshotEditor
         }
         else if (_cropDrag == CropHit.Outside)
         {
-            selection = new Rect(_start, point);
+            selection = new Rect(Clamp(_start), Clamp(point));
         }
         else
         {
@@ -105,7 +122,14 @@ internal sealed partial class ScreenshotEditor
                 CropHit.BottomLeft => (rect.BottomLeft, rect.TopRight),
                 _ => (rect.BottomRight, rect.TopLeft)
             };
-            selection = new Rect(Clamp(moving + (point - _start)), fixedPoint);
+            var target = moving + (point - _start);
+            var x = moving.X < fixedPoint.X
+                ? Math.Clamp(target.X, 0, fixedPoint.X - 1)
+                : Math.Clamp(target.X, fixedPoint.X + 1, _bitmap.PixelWidth);
+            var y = moving.Y < fixedPoint.Y
+                ? Math.Clamp(target.Y, 0, fixedPoint.Y - 1)
+                : Math.Clamp(target.Y, fixedPoint.Y + 1, _bitmap.PixelHeight);
+            selection = new Rect(new Point(x, y), fixedPoint);
         }
         _crop = selection;
         _apply.IsEnabled = selection.Width >= 1 && selection.Height >= 1;
@@ -153,8 +177,7 @@ internal sealed partial class ScreenshotEditor
 
     private StackPanel BuildTextOptions()
     {
-        _text.SetResourceReference(StyleProperty, "ScreenTextBoxStyle");
-        System.Windows.Automation.AutomationProperties.SetName(_text, "Text to place");
+        System.Windows.Automation.AutomationProperties.SetName(_text, "Text on screenshot");
         _font.SetResourceReference(StyleProperty, "ScreenComboStyle");
         _fontSize.SetResourceReference(StyleProperty, "ScreenComboStyle");
         var installed = Fonts.SystemFontFamilies.Select(family => family.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -164,21 +187,93 @@ internal sealed partial class ScreenshotEditor
         _font.SelectedIndex = 0;
         _fontSize.ItemsSource = new[] { 12, 16, 24, 32, 48, 64, 96 };
         _fontSize.SelectedItem = 32;
-        var label = new Label { Content = "Text", VerticalContentAlignment = VerticalAlignment.Center, Target = _text };
-        return Group(label, _text, _font, _fontSize);
+        _font.SelectionChanged += (_, _) => UpdateTextFormat();
+        _fontSize.SelectionChanged += (_, _) => UpdateTextFormat();
+        _text.TextChanged += (_, _) => UpdateActions();
+        return Group(_font, _fontSize);
     }
 
     private void PlaceText(Point point)
     {
-        if (string.IsNullOrWhiteSpace(_text.Text))
+        if (_text.IsMouseOver) return;
+        CommitText();
+        var inset = new Thickness(6 * CropUnit);
+        _text.Margin = inset;
+        _text.MinWidth = Math.Min(_bitmap.PixelWidth / 2.0, 72 * CropUnit);
+        _text.MaxWidth = _bitmap.PixelWidth;
+        UpdateTextFormat();
+        var layer = new Grid { Background = Brushes.Transparent, Cursor = Cursors.SizeAll };
+        var frame = new Rectangle
         {
-            _text.Focus();
-            return;
+            Stroke = Brushes.White, StrokeThickness = CropUnit * 2, StrokeDashArray = new DoubleCollection { 3, 2 },
+            IsHitTestVisible = false
+        };
+        var contrast = new Rectangle { Stroke = Brushes.Black, StrokeThickness = CropUnit * 2, IsHitTestVisible = false };
+        layer.Children.Add(contrast);
+        layer.Children.Add(frame);
+        layer.Children.Add(_text);
+        layer.MouseLeftButtonDown += (_, e) =>
+        {
+            if (_text.IsMouseOver) return;
+            _textDragStart = e.GetPosition(_canvas);
+            _textDragOrigin = new Point(Canvas.GetLeft(layer), Canvas.GetTop(layer));
+            layer.CaptureMouse();
+            e.Handled = true;
+        };
+        layer.MouseMove += (_, e) =>
+        {
+            if (!layer.IsMouseCaptured) return;
+            var origin = _textDragOrigin + (e.GetPosition(_canvas) - _textDragStart);
+            Canvas.SetLeft(layer, Math.Clamp(origin.X, 0, Math.Max(0, _bitmap.PixelWidth - layer.ActualWidth)));
+            Canvas.SetTop(layer, Math.Clamp(origin.Y, 0, Math.Max(0, _bitmap.PixelHeight - layer.ActualHeight)));
+        };
+        layer.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!layer.IsMouseCaptured) return;
+            layer.ReleaseMouseCapture();
+            e.Handled = true;
+        };
+        Canvas.SetLeft(layer, Math.Clamp(point.X - inset.Left, 0, Math.Max(0, _bitmap.PixelWidth - _text.MinWidth - inset.Left * 2)));
+        Canvas.SetTop(layer, Math.Clamp(point.Y - inset.Top, 0, Math.Max(0, _bitmap.PixelHeight - _text.FontSize - inset.Top * 2)));
+        _textLayer = layer;
+        _canvas.Children.Add(layer);
+        _text.Focus();
+    }
+
+    private void UpdateTextFormat()
+    {
+        _text.FontFamily = new FontFamily((string)_font.SelectedItem);
+        _text.FontSize = (int)_fontSize.SelectedItem;
+        _text.Foreground = new SolidColorBrush(_ink);
+        _text.Cursor = Cursors.IBeam;
+    }
+
+    private bool HasTextDraft => _textLayer != null && !string.IsNullOrWhiteSpace(_text.Text);
+
+    private void DiscardText()
+    {
+        if (_textLayer == null) return;
+        _canvas.Children.Remove(_textLayer);
+        _textLayer.Children.Remove(_text);
+        _textLayer = null;
+        _text.Clear();
+    }
+
+    private void CommitText()
+    {
+        if (_textLayer is not { } layer) return;
+        GeometryDrawing? annotation = null;
+        if (HasTextDraft)
+        {
+            var position = new Point(Canvas.GetLeft(layer) + _text.Margin.Left, Canvas.GetTop(layer) + _text.Margin.Top);
+            var brush = new SolidColorBrush(_ink);
+            var formatted = new FormattedText(_text.Text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                new Typeface(_text.FontFamily, _text.FontStyle, _text.FontWeight, _text.FontStretch),
+                _text.FontSize, brush, VisualTreeHelper.GetDpi(_canvas).PixelsPerDip);
+            annotation = new GeometryDrawing(brush, null, formatted.BuildGeometry(position));
         }
-        var brush = new SolidColorBrush(_ink);
-        var formatted = new FormattedText(_text.Text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            new Typeface((string)_font.SelectedItem), (int)_fontSize.SelectedItem, brush, 1.0);
-        ReplaceBitmap(RenderImage(new GeometryDrawing(brush, null, formatted.BuildGeometry(point))));
+        DiscardText();
+        if (annotation != null) ReplaceBitmap(RenderImage(annotation));
     }
 
     private void BeginShapePreview()
@@ -194,17 +289,17 @@ internal sealed partial class ScreenshotEditor
     private void UpdateShapePreview(Point point)
     {
         if (_shapePreview == null) return;
-        if (_activeTool is Tool.Circle or Tool.Square)
-        {
-            var size = Math.Min(Math.Abs(point.X - _start.X), Math.Abs(point.Y - _start.Y));
-            point = new Point(_start.X + Math.CopySign(size, point.X - _start.X), _start.Y + Math.CopySign(size, point.Y - _start.Y));
-        }
-        var rect = new Rect(_start, point);
+        var radius = (point - _start).Length;
+        var rect = new Rect(_start.X - radius, _start.Y - radius, radius * 2, radius * 2);
         _shapePreview.Data = rect.Width < 1 || rect.Height < 1 ? Geometry.Empty : _activeTool switch
         {
             Tool.Circle => new EllipseGeometry(rect),
             Tool.Square => new RectangleGeometry(rect),
-            Tool.Triangle => Polygon(new Point(rect.X + rect.Width / 2, rect.Top), rect.BottomRight, rect.BottomLeft),
+            Tool.Triangle => Polygon(Enumerable.Range(0, 3).Select(i =>
+            {
+                var angle = -Math.PI / 2 + i * 2 * Math.PI / 3;
+                return _start + new Vector(radius * Math.Cos(angle), radius * Math.Sin(angle));
+            }).ToArray()),
             _ => Polygon(Enumerable.Range(0, 10).Select(i =>
             {
                 var angle = -Math.PI / 2 + i * Math.PI / 5;

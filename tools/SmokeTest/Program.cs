@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Polyline = System.Windows.Shapes.Polyline;
@@ -53,9 +54,13 @@ internal static class Program
         try
         {
             var cardType = assembly.GetType("ScreenCards.CardWindow", true)!;
-            card = (Window)Activator.CreateInstance(cardType, path, 0, false, 100)!;
+            var settings = new AppSettings { CardsAlwaysOnTop = false, EditorCustomColors = ["#123456"] };
+            card = (Window)Activator.CreateInstance(cardType, path, settings)!;
             card.Opacity = 0;
             card.Show();
+            card.UpdateLayout();
+            if (!VisualButtons(card).Any(button => AutomationProperties.GetName(button) == "Open screenshots folder" && button.IsVisible))
+                throw new InvalidOperationException("The card folder button is missing.");
             var editorType = assembly.GetType("ScreenCards.ScreenshotEditor", true)!;
             editor = (Window)Activator.CreateInstance(editorType, path, bitmap, 100, card)!;
             editor.Opacity = 0;
@@ -68,19 +73,39 @@ internal static class Program
                 .ToDictionary(button => AutomationProperties.GetName(button));
             if (!buttons["Pencil"].IsVisible || !buttons["Color"].IsVisible || buttons["Apply crop"].IsVisible)
                 throw new InvalidOperationException("The editor toolbar did not open in drawing mode.");
+            var palette = (StackPanel)((Border)((Popup)buttons["Color"].Tag).Child).Child;
+            var grids = palette.Children.OfType<UniformGrid>().ToArray();
+            var advanced = (StackPanel)palette.Children[palette.Children.Count - 1];
+            if (grids.Length != 2 || grids[0].Children.Count != 12 || grids[1].Children.Count != 6 ||
+                !grids[1].Children.OfType<Button>().Any(button => AutomationProperties.GetName(button) == "#123456") ||
+                advanced.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("The palette did not show preset and custom slots with the wheel hidden.");
+            palette.Children.OfType<StackPanel>().SelectMany(group => group.Children.OfType<Button>())
+                .Single(button => AutomationProperties.GetName(button) == "Color wheel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (advanced.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("The palette button did not open the wheel.");
             var imageField = editorType.GetField("_bitmap", members)!;
             var undo = editorType.GetMethod("Undo", members)!;
-            buttons["Square"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            editorType.GetField("_start", members)!.SetValue(editor, new Point(4, 4));
+            var shapeMenu = (StackPanel)((Border)((Popup)buttons["Shapes"].Tag).Child).Child;
+            shapeMenu.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Square")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            editorType.GetField("_start", members)!.SetValue(editor, new Point(10, 10));
             editorType.GetMethod("BeginShapePreview", members)!.Invoke(editor, null);
-            editorType.GetMethod("UpdateShapePreview", members)!.Invoke(editor, [new Point(14, 14)]);
+            editorType.GetMethod("UpdateShapePreview", members)!.Invoke(editor, [new Point(15, 10)]);
+            var preview = (System.Windows.Shapes.Path)editorType.GetField("_shapePreview", members)!.GetValue(editor)!;
+            if (preview.Data.Bounds != new Rect(5, 5, 10, 10))
+                throw new InvalidOperationException("The figure did not grow from its center.");
             editorType.GetMethod("CommitShape", members)!.Invoke(editor, null);
             VerifyPaintedPixel((BitmapSource)imageField.GetValue(editor)!, "square");
             undo.Invoke(editor, null);
             buttons["Text"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            ((TextBox)editorType.GetField("_text", members)!.GetValue(editor)!).Text = "Я";
             ((ComboBox)editorType.GetField("_fontSize", members)!.GetValue(editor)!).SelectedItem = 12;
             editorType.GetMethod("PlaceText", members)!.Invoke(editor, [new Point(2, 2)]);
+            var text = (TextBox)editorType.GetField("_text", members)!.GetValue(editor)!;
+            text.Text = "Я";
+            if (text.Parent is not Grid)
+                throw new InvalidOperationException("The text field is not on the screenshot.");
+            buttons["Pencil"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             VerifyPaintedPixel((BitmapSource)imageField.GetValue(editor)!, "Cyrillic text");
             undo.Invoke(editor, null);
             buttons["Crop"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -105,9 +130,32 @@ internal static class Program
             var moved = (Rect)cropField.GetValue(editor)!;
             if (moved != new Rect(4, 4, 8, 8))
                 throw new InvalidOperationException("Moving the crop changed its size or position incorrectly.");
-            hit = hitCrop.Invoke(editor, [moved.BottomRight])!;
-            if (hit.ToString() != "BottomRight")
-                throw new InvalidOperationException("The crop corner is not draggable.");
+            var startCrop = editorType.GetMethod("StartCropGesture", members)!;
+            foreach (var (corner, offset, name) in new[]
+            {
+                (moved.TopLeft, new Vector(-1, -1), "TopLeft"),
+                (moved.TopRight, new Vector(1, -1), "TopRight"),
+                (moved.BottomLeft, new Vector(-1, 1), "BottomLeft"),
+                (moved.BottomRight, new Vector(1, 1), "BottomRight")
+            })
+            {
+                cropField.SetValue(editor, moved);
+                var visualOffset = offset / 10;
+                var grab = corner + visualOffset;
+                hit = hitCrop.Invoke(editor, [grab])!;
+                if (hit.ToString() != name)
+                    throw new InvalidOperationException($"Failed to grab the {name} crop corner.");
+                startCrop.Invoke(editor, [grab, 1]);
+                extendCrop.Invoke(editor, [grab]);
+                if ((Rect)cropField.GetValue(editor)! != moved)
+                    throw new InvalidOperationException($"The {name} corner jumped on pickup.");
+                extendCrop.Invoke(editor, [grab + offset]);
+                var resized = (Rect)cropField.GetValue(editor)!;
+                if (Math.Abs(resized.Width - 9) > 0.001 || Math.Abs(resized.Height - 9) > 0.001)
+                    throw new InvalidOperationException($"The {name} corner did not track the pointer.");
+                System.Windows.Input.Mouse.Capture(null);
+            }
+            hit = Enum.Parse(dragField.FieldType, "BottomRight");
             beforeField.SetValue(editor, moved);
             dragField.SetValue(editor, hit);
             originField.SetValue(editor, moved.BottomRight);
@@ -131,7 +179,7 @@ internal static class Program
             pixels.CopyPixels(new Int32Rect(5, 4, 1, 1), pixel, 4, 0);
             if (saved.PixelWidth != 10 || saved.PixelHeight != 10 || pixel[2] != 255)
                 throw new InvalidOperationException("The saved screenshot did not retain the crop and drawing.");
-            Console.WriteLine("Editor smoke test passed: shape and Cyrillic text rasterized, movable crop applied on double-click, and PNG saved.");
+            Console.WriteLine("Editor smoke test passed: folder button, palette, centered shape, Cyrillic text, crop handles, and PNG save.");
         }
         finally
         {
@@ -139,6 +187,13 @@ internal static class Program
             card?.Close();
             File.Delete(path);
         }
+    }
+
+    private static IEnumerable<Button> VisualButtons(DependencyObject root)
+    {
+        if (root is Button button) yield return button;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var child in VisualButtons(VisualTreeHelper.GetChild(root, i))) yield return child;
     }
 
     private static void VerifyPaintedPixel(BitmapSource bitmap, string edit)

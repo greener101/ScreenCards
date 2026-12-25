@@ -12,6 +12,7 @@ public sealed class AppSettings
     public int AutoCloseSeconds { get; set; }
     public string SaveFormat { get; set; } = "PNG";
     public int ImageQuality { get; set; } = 100;
+    public string[] EditorCustomColors { get; set; } = [];
     public bool CardsAlwaysOnTop { get; set; } = true;
     public bool StartWithWindows { get; set; }
     public bool CheckUpdatesOnStartup { get; set; } = true;

@@ -13,9 +13,9 @@ internal sealed class CardManager
     private readonly List<(CardWindow Window, Rectangle ScreenBounds)> _cards = [];
     private bool _cardsVisible = true;
 
-    public void Add(string path, Rectangle screenBounds, int autoCloseSeconds, bool alwaysOnTop, int imageQuality)
+    public void Add(string path, Rectangle screenBounds, AppSettings settings)
     {
-        var card = new CardWindow(path, autoCloseSeconds, alwaysOnTop, imageQuality);
+        var card = new CardWindow(path, settings);
         _cards.Add((card, screenBounds));
         card.CardClosed += (_, _) =>
         {

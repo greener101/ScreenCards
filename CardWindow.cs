@@ -26,19 +26,22 @@ internal sealed class CardWindow : Window
 
     public bool IsManuallyPlaced { get; private set; }
     public bool IsEditing { get; private set; }
+    internal AppSettings Settings { get; }
     public event EventHandler? CardClosed;
 
-    public CardWindow(string filePath, int autoCloseSeconds, bool alwaysOnTop, int imageQuality)
+    public CardWindow(string filePath, AppSettings settings)
     {
         _filePath = filePath;
-        _imageQuality = imageQuality;
+        Settings = settings;
+        _imageQuality = settings.ImageQuality;
+        var autoCloseSeconds = settings.AutoCloseSeconds;
         Width = 202;
         Height = 220;
         WindowStyle = WindowStyle.None;
         WindowStartupLocation = WindowStartupLocation.Manual;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
-        Topmost = alwaysOnTop;
+        Topmost = settings.CardsAlwaysOnTop;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
         Title = Path.GetFileName(filePath);
@@ -132,6 +135,26 @@ internal sealed class CardWindow : Window
         };
         bar.Children.Add(grip);
 
+        var folder = new Button
+        {
+            Width = 24, Height = 18, HorizontalAlignment = HorizontalAlignment.Left,
+            Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand, ToolTip = "Open screenshots folder",
+            Content = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M1,4 H6 L8,6 H16 V15 H1 Z M7,10 H13 M11,8 L13,10 11,12"),
+                Width = 14, Height = 13, Stretch = Stretch.Uniform, Stroke = Brushes.White, StrokeThickness = 1.3
+            }
+        };
+        System.Windows.Automation.AutomationProperties.SetName(folder, "Open screenshots folder");
+        folder.Click += (_, _) =>
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(_filePath));
+            if (directory != null && Directory.Exists(directory))
+                Process.Start(new ProcessStartInfo(directory) { UseShellExecute = true });
+        };
+        bar.Children.Add(folder);
+
         _pinButton = new Button
         {
             Width = 23,
@@ -168,7 +191,7 @@ internal sealed class CardWindow : Window
 
         bar.MouseLeftButtonDown += (_, e) =>
         {
-            if (close.IsMouseOver || _pinButton.IsMouseOver) return;
+            if (folder.IsMouseOver || close.IsMouseOver || _pinButton.IsMouseOver) return;
             IsManuallyPlaced = true;
             try { DragMove(); } catch { }
         };

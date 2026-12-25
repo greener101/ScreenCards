@@ -18,6 +18,7 @@ internal sealed partial class ScreenshotEditor : Window
 
     private readonly string _path;
     private readonly int _quality;
+    private readonly AppSettings _settings;
     private readonly Canvas _canvas = new() { ClipToBounds = true, Background = Brushes.Transparent };
     private readonly Image _image = new() { Stretch = Stretch.Fill };
     private readonly Stack<Action> _undo = new();
@@ -40,6 +41,7 @@ internal sealed partial class ScreenshotEditor : Window
     {
         _path = path;
         _quality = quality;
+        _settings = card.Settings;
         _bitmap = bitmap;
         Owner = card;
         Title = $"ScreenCards — {System.IO.Path.GetFileName(path)}";
@@ -87,7 +89,7 @@ internal sealed partial class ScreenshotEditor : Window
         view.SizeChanged += (_, _) => UpdateCropOverlay();
         layout.Children.Add(view);
         Content = layout;
-        CommandBindings.Add(new CommandBinding(ApplicationCommands.Save, (_, _) => Save(), (_, e) => e.CanExecute = _undo.Count > 0));
+        CommandBindings.Add(new CommandBinding(ApplicationCommands.Save, (_, _) => Save(), (_, e) => e.CanExecute = HasEdits));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Undo, (_, _) => Undo(), (_, e) => e.CanExecute = _undo.Count > 0));
     }
 
@@ -111,51 +113,43 @@ internal sealed partial class ScreenshotEditor : Window
         var eraser = ToolButton("Eraser", "M3,11 L11,3 17,9 9,17 H7 Z M6,8 L12,14");
         var crop = ToolButton("Crop", "M5,2 V15 H18 M2,5 H15 V18");
         var text = ToolButton("Text", "M3,5 V3 H17 V5 M10,3 V17 M7,17 H13");
-        var circle = ToolButton("Circle", "M10,3 A7,7 0 1 1 10,17 A7,7 0 1 1 10,3");
-        var square = ToolButton("Square", "M3,3 H17 V17 H3 Z");
-        var triangle = ToolButton("Triangle", "M10,3 L18,17 H2 Z");
-        var star = ToolButton("Star", "M10,2 L12,7 18,8 14,12 15,18 10,15 5,18 6,12 2,8 8,7 Z");
         var tools = new Dictionary<Tool, Button>
         {
-            [Tool.Pencil] = pencil, [Tool.Eraser] = eraser, [Tool.Crop] = crop, [Tool.Text] = text,
-            [Tool.Circle] = circle, [Tool.Square] = square, [Tool.Triangle] = triangle, [Tool.Star] = star
+            [Tool.Pencil] = pencil, [Tool.Eraser] = eraser, [Tool.Crop] = crop, [Tool.Text] = text
         };
+        var shapes = ToolButton("Shapes");
         var color = ToolButton("Color");
         color.Content = _colorSwatch;
         _colorSwatch.Fill = new SolidColorBrush(_ink);
-        var hexLabel = ConfigurePalette(color);
+        ConfigurePalette(color);
         _width.SetResourceReference(StyleProperty, "ScreenComboStyle");
         _width.Height = 36;
         _width.ToolTip = "Stroke width in image pixels";
         AutomationProperties.SetName(_width, "Stroke width in image pixels");
 
         var cropActions = Group(_apply, _cancel);
-        var drawingOptions = Group(color, hexLabel, _width);
+        var drawingOptions = Group(color, _width);
         var textOptions = BuildTextOptions();
+        BuildShapeMenu(shapes, SelectTool);
         foreach (var pair in tools)
             pair.Value.Click += (_, _) => SelectTool(pair.Key);
         void SelectTool(Tool tool)
         {
+            if (tool != Tool.Text) CommitText();
             _activeTool = tool;
             ClearCrop();
             UpdateEditorCursor(new Point(-1, -1));
-            foreach (var pair in tools)
-            {
-                bool selected = pair.Key == tool;
-                pair.Value.Background = BrushFromHex(selected ? "#D6F0F6" : "#F8FAFC");
-                pair.Value.BorderBrush = BrushFromHex(selected ? "#079FC1" : "#C9D4E1");
-                pair.Value.Foreground = BrushFromHex(selected ? "#034D60" : "#182235");
-                AutomationProperties.SetHelpText(pair.Value, selected ? "Selected tool" : "");
-            }
+            foreach (var pair in tools) HighlightTool(pair.Value, pair.Key == tool);
+            HighlightTool(shapes, tool is Tool.Circle or Tool.Square or Tool.Triangle or Tool.Star);
             drawingOptions.Visibility = tool == Tool.Crop ? Visibility.Collapsed : Visibility.Visible;
-            color.Visibility = hexLabel.Visibility = tool == Tool.Eraser ? Visibility.Collapsed : Visibility.Visible;
+            color.Visibility = tool == Tool.Eraser ? Visibility.Collapsed : Visibility.Visible;
             _width.Visibility = tool == Tool.Text ? Visibility.Collapsed : Visibility.Visible;
             textOptions.Visibility = tool == Tool.Text ? Visibility.Visible : Visibility.Collapsed;
             cropActions.Visibility = tool == Tool.Crop ? Visibility.Visible : Visibility.Collapsed;
         }
         SelectTool(Tool.Pencil);
         toolbar.Children.Add(Group(pencil, eraser, text, crop));
-        toolbar.Children.Add(Group(circle, square, triangle, star));
+        toolbar.Children.Add(Group(shapes));
         toolbar.Children.Add(drawingOptions);
         toolbar.Children.Add(textOptions);
         toolbar.Children.Add(cropActions);
@@ -172,69 +166,162 @@ internal sealed partial class ScreenshotEditor : Window
         };
     }
 
-    private Label ConfigurePalette(Button color)
+    private static void HighlightTool(Button button, bool selected)
+    {
+        button.Background = BrushFromHex(selected ? "#D6F0F6" : "#F8FAFC");
+        button.BorderBrush = BrushFromHex(selected ? "#079FC1" : "#C9D4E1");
+        button.Foreground = BrushFromHex(selected ? "#034D60" : "#182235");
+        AutomationProperties.SetHelpText(button, selected ? "Selected tool" : "");
+    }
+
+    private static void BuildShapeMenu(Button button, Action<Tool> select)
+    {
+        var choices = new (Tool Tool, string Icon)[]
+        {
+            (Tool.Circle, "M10,3 A7,7 0 1 1 10,17 A7,7 0 1 1 10,3"),
+            (Tool.Square, "M3,3 H17 V17 H3 Z"),
+            (Tool.Triangle, "M10,3 L18,17 H2 Z"),
+            (Tool.Star, "M10,2 L12,7 18,8 14,12 15,18 10,15 5,18 6,12 2,8 8,7 Z")
+        };
+        var menu = new StackPanel();
+        var popup = EditorPopup(button, menu);
+        button.Tag = popup;
+        void ShowIcon(string name, string geometry)
+        {
+            var arrow = new TextBlock { Text = "▾", Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(ToolGlyph(button, geometry));
+            row.Children.Add(arrow);
+            button.Content = row;
+            button.ToolTip = $"Shapes · {name}";
+        }
+        ShowIcon("Circle", choices[0].Icon);
+        foreach (var choice in choices)
+        {
+            var option = ToolButton(choice.Tool.ToString(), choice.Icon, true);
+            option.Margin = new Thickness(0, 2, 0, 2);
+            option.Click += (_, _) =>
+            {
+                popup.IsOpen = false;
+                ShowIcon(choice.Tool.ToString(), choice.Icon);
+                select(choice.Tool);
+            };
+            menu.Children.Add(option);
+        }
+        button.Click += (_, _) => popup.IsOpen = true;
+    }
+
+    private static Popup EditorPopup(Button target, UIElement content) => new()
+    {
+        PlacementTarget = target, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true,
+        Child = new Border
+        {
+            Background = Brushes.White, BorderBrush = BrushFromHex("#C9D4E1"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(10), Margin = new Thickness(0, 6, 0, 0), Child = content
+        }
+    };
+
+    private void ConfigurePalette(Button color)
     {
         var content = new StackPanel();
         var swatches = new UniformGrid { Columns = 6, Margin = new Thickness(0, 0, 0, 8) };
+        var customSwatches = new UniformGrid { Columns = 6, Margin = new Thickness(0, 0, 0, 6) };
+        var paletteButton = ToolButton("Color wheel", "M10,3 A7,7 0 0 0 10,17 H11 Q14,17 13,14 Q12,12 15,12 Q18,12 17,8 Q16,3 10,3 Z M7,7 H7.2 M5,10 H5.2 M10,5 H10.2 M13,7 H13.2");
+        var advanced = new StackPanel { Visibility = Visibility.Collapsed };
         content.Children.Add(swatches);
-        var popup = new Popup
-        {
-            PlacementTarget = color, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true,
-            Child = new Border
-            {
-                Background = Brushes.White, BorderBrush = BrushFromHex("#C9D4E1"), BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10), Padding = new Thickness(10), Margin = new Thickness(0, 6, 0, 0), Child = content
-            }
-        };
+        content.Children.Add(new TextBlock { Text = "Custom colors", Margin = new Thickness(2, 0, 0, 4) });
+        content.Children.Add(customSwatches);
+        content.Children.Add(Group(paletteButton));
+        content.Children.Add(advanced);
+        var popup = EditorPopup(color, content);
+        color.Tag = popup;
         var hex = new TextBox { Width = 92, Height = 36, ToolTip = "Custom color in #RRGGBB format", MaxLength = 7 };
-        var hexLabel = new Label { Padding = new Thickness(2, 0, 4, 0), VerticalContentAlignment = VerticalAlignment.Center };
-        string HexCode() => $"#{_ink.R:X2}{_ink.G:X2}{_ink.B:X2}";
-        hexLabel.Content = HexCode();
         AutomationProperties.SetName(hex, "Custom hex color");
         hex.SetResourceReference(StyleProperty, "ScreenTextBoxStyle");
         void SetInk(Color value)
         {
             _ink = value;
             _colorSwatch.Fill = new SolidColorBrush(value);
-            hexLabel.Content = HexCode();
-            hex.Text = HexCode();
+            _text.Foreground = new SolidColorBrush(value);
             popup.IsOpen = false;
         }
-        content.Children.Insert(0, BuildColorWheel(value => hex.Text = $"#{value.R:X2}{value.G:X2}{value.B:X2}"));
-        foreach (var name in new[] { "Crimson", "Orange", "Gold", "LimeGreen", "DeepSkyBlue", "RoyalBlue",
-                     "BlueViolet", "HotPink", "White", "Silver", "DimGray", "Black" })
+        Button MakeSwatch(string name, Color? value)
         {
-            var value = (Color)ColorConverter.ConvertFromString(name);
             var swatch = ToolButton(name);
             swatch.Height = swatch.Width = 32;
             swatch.MinWidth = 0;
             swatch.Padding = new Thickness(3);
-            swatch.Content = new Ellipse { Width = 17, Height = 17, Fill = new SolidColorBrush(value), Stroke = Brushes.SlateGray };
-            swatch.Click += (_, _) => SetInk(value);
-            swatches.Children.Add(swatch);
+            swatch.Margin = new Thickness(1);
+            swatch.Content = new Ellipse
+            {
+                Width = 17, Height = 17, Fill = value is { } shade ? new SolidColorBrush(shade) : Brushes.Transparent,
+                Stroke = Brushes.SlateGray, StrokeDashArray = value.HasValue ? null : new DoubleCollection { 2, 2 }
+            };
+            if (value is { } chosen) swatch.Click += (_, _) => SetInk(chosen);
+            else swatch.IsEnabled = false;
+            return swatch;
         }
-        var apply = ToolButton("Use color", "M4,10 L8,14 16,6", true, true);
-        apply.IsEnabled = false;
-        Color custom = _ink;
-        hex.TextChanged += (_, _) =>
+        foreach (var name in new[] { "Crimson", "Orange", "Gold", "LimeGreen", "DeepSkyBlue", "RoyalBlue",
+                     "BlueViolet", "HotPink", "White", "Silver", "DimGray", "Black" })
+            swatches.Children.Add(MakeSwatch(name, (Color)ColorConverter.ConvertFromString(name)));
+
+        var recent = (_settings.EditorCustomColors ?? []).Where(code => TryHexColor(code, out _)).Take(6).ToList();
+        void RefreshCustomSwatches()
         {
-            var input = hex.Text.Trim().TrimStart('#');
-            apply.IsEnabled = input.Length == 6 && uint.TryParse(input, System.Globalization.NumberStyles.AllowHexSpecifier, null, out _);
-            if (apply.IsEnabled) custom = (Color)ColorConverter.ConvertFromString("#" + input);
-        };
-        apply.Click += (_, _) => SetInk(custom);
+            customSwatches.Children.Clear();
+            for (int i = 0; i < 6; i++)
+                customSwatches.Children.Add(i < recent.Count && TryHexColor(recent[i], out var value)
+                    ? MakeSwatch(recent[i], value) : MakeSwatch($"Empty custom color {i + 1}", null));
+        }
+        RefreshCustomSwatches();
+        var apply = ToolButton("Use color", "M4,10 L8,14 16,6", true, true);
+        void ApplyColor()
+        {
+            if (!TryHexColor(hex.Text, out var custom)) return;
+            var code = ColorHex(custom);
+            recent.RemoveAll(item => item.Equals(code, StringComparison.OrdinalIgnoreCase));
+            recent.Insert(0, code);
+            if (recent.Count > 6) recent.RemoveAt(6);
+            _settings.EditorCustomColors = recent.ToArray();
+            try { _settings.Save(); }
+            catch (IOException ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+            catch (UnauthorizedAccessException ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+            RefreshCustomSwatches();
+            SetInk(custom);
+        }
+        hex.TextChanged += (_, _) => apply.IsEnabled = TryHexColor(hex.Text, out _);
+        apply.Click += (_, _) => ApplyColor();
         hex.KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Enter && apply.IsEnabled) SetInk(custom);
+            if (e.Key == Key.Enter && apply.IsEnabled) ApplyColor();
             if (e.Key == Key.Escape) popup.IsOpen = false;
         };
-        content.Children.Add(Group(hex, apply));
+        advanced.Children.Add(Group(hex, apply));
+        paletteButton.Click += (_, _) =>
+        {
+            if (advanced.Children.Count == 1)
+                advanced.Children.Insert(0, BuildColorWheel(value => hex.Text = ColorHex(value)));
+            advanced.Visibility = advanced.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            HighlightTool(paletteButton, advanced.Visibility == Visibility.Visible);
+        };
         color.Click += (_, _) =>
         {
-            hex.Text = HexCode();
+            advanced.Visibility = Visibility.Collapsed;
+            HighlightTool(paletteButton, false);
+            hex.Text = ColorHex(_ink);
             popup.IsOpen = true;
         };
-        return hexLabel;
+    }
+
+    private static string ColorHex(Color value) => $"#{value.R:X2}{value.G:X2}{value.B:X2}";
+
+    private static bool TryHexColor(string? text, out Color color)
+    {
+        color = default;
+        var value = text?.Trim().TrimStart('#');
+        if (value?.Length != 6 || !uint.TryParse(value, System.Globalization.NumberStyles.HexNumber, null, out var rgb)) return false;
+        color = Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+        return true;
     }
 
     private static StackPanel Group(params Control[] controls)
@@ -254,13 +341,7 @@ internal sealed partial class ScreenshotEditor : Window
         AutomationProperties.SetName(button, label);
         button.SetResourceReference(StyleProperty, accent ? "ScreenAccentButtonStyle" : "ScreenButtonStyle");
         if (geometry == null) return button;
-        var icon = new System.Windows.Shapes.Path
-        {
-            Data = Geometry.Parse(geometry), Width = 18, Height = 18, Stretch = Stretch.Uniform,
-            StrokeThickness = 1.55, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round, VerticalAlignment = VerticalAlignment.Center
-        };
-        icon.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Foreground)) { Source = button });
+        var icon = ToolGlyph(button, geometry);
         if (!showLabel)
         {
             button.Content = icon;
@@ -273,16 +354,29 @@ internal sealed partial class ScreenshotEditor : Window
         return button;
     }
 
+    private static Shape ToolGlyph(Button button, string geometry)
+    {
+        var icon = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse(geometry), Width = 18, Height = 18, Stretch = Stretch.Uniform,
+            StrokeThickness = 1.55, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round, VerticalAlignment = VerticalAlignment.Center
+        };
+        icon.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Foreground)) { Source = button });
+        return icon;
+    }
+
     private static SolidColorBrush BrushFromHex(string hex) => new((Color)ColorConverter.ConvertFromString(hex));
 
     private Point Clamp(Point point) => new(Math.Clamp(point.X, 0, _bitmap.PixelWidth), Math.Clamp(point.Y, 0, _bitmap.PixelHeight));
 
     private void StartGesture(object sender, MouseButtonEventArgs e)
     {
-        var point = Clamp(e.GetPosition(_canvas));
+        var point = e.GetPosition(_canvas);
         if (_activeTool == Tool.Text)
         {
-            PlaceText(point);
+            PlaceText(Clamp(point));
+            e.Handled = true;
             return;
         }
         if (_activeTool == Tool.Crop)
@@ -291,7 +385,7 @@ internal sealed partial class ScreenshotEditor : Window
             return;
         }
         if (!_canvas.CaptureMouse()) return;
-        _start = point;
+        _start = Clamp(point);
         if (_activeTool != Tool.Pencil && _activeTool != Tool.Eraser)
         {
             BeginShapePreview();
@@ -313,9 +407,9 @@ internal sealed partial class ScreenshotEditor : Window
     private void ExtendGesture(Point point)
     {
         if (!_canvas.IsMouseCaptured) return;
-        point = Clamp(point);
         if (_stroke is { } stroke)
         {
+            point = Clamp(point);
             if (stroke.Points[^1] != point) stroke.Points.Add(point);
         }
         else if (_activeTool == Tool.Crop)
@@ -412,14 +506,23 @@ internal sealed partial class ScreenshotEditor : Window
     private void Undo()
     {
         ClearCrop();
+        if (HasTextDraft)
+        {
+            DiscardText();
+            UpdateActions();
+            return;
+        }
         if (_undo.TryPop(out var action)) action();
         UpdateActions();
     }
 
-    private void UpdateActions() => _save.IsEnabled = _undoButton.IsEnabled = _undo.Count != 0;
+    private bool HasEdits => _undo.Count != 0 || HasTextDraft;
+
+    private void UpdateActions() => _save.IsEnabled = _undoButton.IsEnabled = HasEdits;
 
     private bool Save()
     {
+        CommitText();
         if (_undo.Count == 0) return true;
         var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -459,7 +562,7 @@ internal sealed partial class ScreenshotEditor : Window
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
-        if (_undo.Count != 0)
+        if (HasEdits)
         {
             var answer = MessageBox.Show(this, "Save changes before returning to the card?",
                 "ScreenCards", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
