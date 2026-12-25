@@ -2,6 +2,7 @@
 using System.Reflection;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -57,6 +58,19 @@ internal static class Program
             card.Show();
             var editorType = assembly.GetType("ScreenCards.ScreenshotEditor", true)!;
             editor = (Window)Activator.CreateInstance(editorType, path, bitmap, 100, card)!;
+            editor.Opacity = 0;
+            editor.Show();
+            editor.UpdateLayout();
+            var layout = (DockPanel)editor.Content;
+            var toolbar = (WrapPanel)((Border)layout.Children[0]).Child;
+            var buttons = toolbar.Children.OfType<StackPanel>()
+                .SelectMany(group => group.Children.OfType<Button>())
+                .ToDictionary(button => AutomationProperties.GetName(button));
+            if (!buttons["Pencil"].IsVisible || !buttons["Color"].IsVisible || buttons["Apply crop"].IsVisible)
+                throw new InvalidOperationException("The editor toolbar did not open in drawing mode.");
+            buttons["Crop"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!buttons["Apply crop"].IsVisible || buttons["Color"].IsVisible)
+                throw new InvalidOperationException("The editor toolbar did not switch to crop mode.");
             var canvas = (Canvas)editorType.GetField("_canvas", members)!.GetValue(editor)!;
             canvas.Children.Add(new Polyline
             {

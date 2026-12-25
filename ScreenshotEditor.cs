@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -19,14 +21,14 @@ internal sealed class ScreenshotEditor : Window
     private readonly Canvas _canvas = new() { ClipToBounds = true, Background = Brushes.Transparent };
     private readonly Image _image = new() { Stretch = Stretch.Fill };
     private readonly Stack<Action> _undo = new();
-    private readonly ComboBox _tools = new() { ItemsSource = Enum.GetValues<Tool>(), SelectedIndex = 0, Width = 82 };
     private readonly ComboBox _width = new() { ItemsSource = new[] { 2, 4, 8, 16, 24, 40 }, SelectedIndex = 1, Width = 60 };
-    private readonly Button _color = new() { Content = "Color" };
-    private readonly Button _apply = new() { Content = "Apply crop", IsEnabled = false };
-    private readonly Button _cancel = new() { Content = "Cancel crop", IsEnabled = false };
-    private readonly Button _save = new() { Content = "💾 Save", IsEnabled = false };
-    private readonly Button _undoButton = new() { Content = "Undo", IsEnabled = false };
+    private readonly Ellipse _colorSwatch = new() { Width = 19, Height = 19, Stroke = Brushes.SlateGray, StrokeThickness = 1 };
+    private readonly Button _apply = ToolButton("Apply crop", "M4,10 L8,14 16,6", true);
+    private readonly Button _cancel = ToolButton("Cancel crop", "M5,5 L15,15 M15,5 L5,15");
+    private readonly Button _save = ToolButton("Save", "M4,3 H14 L17,6 V17 H3 V3 Z M6,3 V8 H13 V3 M6,17 V11 H14 V17", true, true);
+    private readonly Button _undoButton = ToolButton("Undo", "M8,4 L3,9 8,14 M3,9 H12 A4,4 0 0 1 12,17 H9");
     private readonly Rectangle _selection = new() { Fill = new SolidColorBrush(Color.FromArgb(65, 0, 155, 195)), Stroke = Brushes.White };
+    private Tool _activeTool;
     private BitmapSource _bitmap;
     private Color _ink = Colors.Crimson;
     private Polyline? _stroke;
@@ -54,28 +56,16 @@ internal sealed class ScreenshotEditor : Window
             work.Left + (work.Width - width) / 2, work.Top + (work.Height - height) / 2, width, height,
             NativeMethods.SwpNoActivate | NativeMethods.SwpNoZOrder);
 
-        var layout = new DockPanel { Background = new SolidColorBrush(Color.FromRgb(35, 42, 53)) };
-        var toolbar = new WrapPanel { Background = Brushes.WhiteSmoke, Margin = new Thickness(0) };
+        var layout = new DockPanel { Background = BrushFromHex("#EDF2F7") };
+        var toolbar = BuildToolbar();
         DockPanel.SetDock(toolbar, Dock.Top);
         layout.Children.Add(toolbar);
-        var back = new Button { Content = "← Back to card" };
-        foreach (var control in new Control[] { back, _tools, _color, _width, _apply, _cancel, _undoButton, _save })
-        {
-            control.Margin = new Thickness(5);
-            control.MinHeight = 32;
-            if (control is Button) control.Padding = new Thickness(10, 0, 10, 0);
-            toolbar.Children.Add(control);
-        }
-        _tools.ToolTip = "Drawing or crop tool";
-        _width.ToolTip = "Stroke width in image pixels";
-        _color.Foreground = new SolidColorBrush(_ink);
-        back.Click += (_, _) => Close();
-        _color.Click += (_, _) => ChooseColor();
-        _tools.SelectionChanged += (_, _) => ClearCrop();
         _apply.Click += (_, _) => ApplyCrop();
         _cancel.Click += (_, _) => ClearCrop();
         _undoButton.Click += (_, _) => Undo();
         _save.Click += (_, _) => Save();
+        _apply.IsEnabled = _cancel.IsEnabled = false;
+        UpdateActions();
 
         _canvas.Children.Add(_image);
         ShowBitmap(bitmap);
@@ -103,13 +93,157 @@ internal sealed class ScreenshotEditor : Window
         _selection.StrokeThickness = Math.Max(2, bitmap.PixelWidth / 600.0);
     }
 
-    private void ChooseColor()
+    private UIElement BuildToolbar()
     {
-        using var picker = new Forms.ColorDialog { FullOpen = true, Color = System.Drawing.Color.FromArgb(_ink.R, _ink.G, _ink.B) };
-        if (picker.ShowDialog() != Forms.DialogResult.OK) return;
-        _ink = Color.FromRgb(picker.Color.R, picker.Color.G, picker.Color.B);
-        _color.Foreground = new SolidColorBrush(_ink);
+        var toolbar = new WrapPanel();
+        var back = ToolButton("Back to card", "M9,4 L3,10 9,16 M3,10 H17", true);
+        back.Click += (_, _) => Close();
+        toolbar.Children.Add(Group(back));
+
+        var pencil = ToolButton("Pencil", "M3,17 L4,12 13,3 17,7 8,16 Z M11,5 L15,9");
+        var brush = ToolButton("Brush", "M8,12 L14,3 Q16,1 17,4 L12,13 Z M8,12 Q4,10 4,14 Q4,16 2,17 Q9,19 12,13");
+        var crop = ToolButton("Crop", "M5,2 V15 H18 M2,5 H15 V18");
+        var tools = new Dictionary<Tool, Button> { [Tool.Pencil] = pencil, [Tool.Brush] = brush, [Tool.Crop] = crop };
+        var color = ToolButton("Color");
+        color.Content = _colorSwatch;
+        _colorSwatch.Fill = new SolidColorBrush(_ink);
+        ConfigurePalette(color);
+        _width.SetResourceReference(StyleProperty, "ScreenComboStyle");
+        _width.Height = 36;
+        _width.ToolTip = "Stroke width in image pixels";
+        AutomationProperties.SetName(_width, "Stroke width in image pixels");
+
+        var cropActions = Group(_apply, _cancel);
+        var drawingOptions = Group(color, _width);
+        foreach (var pair in tools)
+            pair.Value.Click += (_, _) => SelectTool(pair.Key);
+        void SelectTool(Tool tool)
+        {
+            if (_activeTool != tool) ClearCrop();
+            _activeTool = tool;
+            foreach (var pair in tools)
+            {
+                bool selected = pair.Key == tool;
+                pair.Value.Background = BrushFromHex(selected ? "#D6F0F6" : "#F8FAFC");
+                pair.Value.BorderBrush = BrushFromHex(selected ? "#079FC1" : "#C9D4E1");
+                pair.Value.Foreground = BrushFromHex(selected ? "#034D60" : "#182235");
+                AutomationProperties.SetHelpText(pair.Value, selected ? "Selected tool" : "");
+            }
+            drawingOptions.Visibility = tool == Tool.Crop ? Visibility.Collapsed : Visibility.Visible;
+            cropActions.Visibility = tool == Tool.Crop ? Visibility.Visible : Visibility.Collapsed;
+        }
+        SelectTool(Tool.Pencil);
+        toolbar.Children.Add(Group(pencil, brush, crop));
+        toolbar.Children.Add(drawingOptions);
+        toolbar.Children.Add(cropActions);
+        toolbar.Children.Add(Group(_undoButton, _save));
+        return new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = BrushFromHex("#D4DDE8"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Margin = new Thickness(12, 10, 12, 0),
+            Padding = new Thickness(6),
+            Child = toolbar
+        };
     }
+
+    private void ConfigurePalette(Button color)
+    {
+        var content = new StackPanel();
+        var swatches = new UniformGrid { Columns = 6, Margin = new Thickness(0, 0, 0, 8) };
+        content.Children.Add(swatches);
+        var popup = new Popup
+        {
+            PlacementTarget = color, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true,
+            Child = new Border
+            {
+                Background = Brushes.White, BorderBrush = BrushFromHex("#C9D4E1"), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10), Padding = new Thickness(10), Margin = new Thickness(0, 6, 0, 0), Child = content
+            }
+        };
+        var hex = new TextBox { Width = 92, Height = 36, ToolTip = "Custom color in #RRGGBB format", MaxLength = 7 };
+        AutomationProperties.SetName(hex, "Custom hex color");
+        hex.SetResourceReference(StyleProperty, "ScreenTextBoxStyle");
+        void SetInk(Color value)
+        {
+            _ink = value;
+            _colorSwatch.Fill = new SolidColorBrush(value);
+            popup.IsOpen = false;
+        }
+        foreach (var name in new[] { "Crimson", "Orange", "Gold", "LimeGreen", "DeepSkyBlue", "RoyalBlue",
+                     "BlueViolet", "HotPink", "White", "Silver", "DimGray", "Black" })
+        {
+            var value = (Color)ColorConverter.ConvertFromString(name);
+            var swatch = ToolButton(name);
+            swatch.Height = swatch.Width = 32;
+            swatch.MinWidth = 0;
+            swatch.Padding = new Thickness(3);
+            swatch.Content = new Ellipse { Width = 17, Height = 17, Fill = new SolidColorBrush(value), Stroke = Brushes.SlateGray };
+            swatch.Click += (_, _) => SetInk(value);
+            swatches.Children.Add(swatch);
+        }
+        var apply = ToolButton("Use color", "M4,10 L8,14 16,6", true, true);
+        apply.IsEnabled = false;
+        Color custom = _ink;
+        hex.TextChanged += (_, _) =>
+        {
+            var input = hex.Text.Trim().TrimStart('#');
+            apply.IsEnabled = input.Length == 6 && uint.TryParse(input, System.Globalization.NumberStyles.AllowHexSpecifier, null, out _);
+            if (apply.IsEnabled) custom = (Color)ColorConverter.ConvertFromString("#" + input);
+        };
+        apply.Click += (_, _) => SetInk(custom);
+        hex.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && apply.IsEnabled) SetInk(custom);
+            if (e.Key == Key.Escape) popup.IsOpen = false;
+        };
+        content.Children.Add(Group(hex, apply));
+        color.Click += (_, _) =>
+        {
+            hex.Text = $"#{_ink.R:X2}{_ink.G:X2}{_ink.B:X2}";
+            popup.IsOpen = true;
+        };
+    }
+
+    private static StackPanel Group(params Control[] controls)
+    {
+        var group = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(3, 0, 3, 0) };
+        foreach (var control in controls)
+        {
+            control.Margin = new Thickness(2);
+            group.Children.Add(control);
+        }
+        return group;
+    }
+
+    private static Button ToolButton(string label, string? geometry = null, bool showLabel = false, bool accent = false)
+    {
+        var button = new Button { Height = 36, MinWidth = 36, ToolTip = label, Padding = new Thickness(showLabel ? 10 : 7, 0, showLabel ? 10 : 7, 0) };
+        AutomationProperties.SetName(button, label);
+        button.SetResourceReference(StyleProperty, accent ? "ScreenAccentButtonStyle" : "ScreenButtonStyle");
+        if (geometry == null) return button;
+        var icon = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse(geometry), Width = 18, Height = 18, Stretch = Stretch.Uniform,
+            StrokeThickness = 1.55, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round, VerticalAlignment = VerticalAlignment.Center
+        };
+        icon.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Foreground)) { Source = button });
+        if (!showLabel)
+        {
+            button.Content = icon;
+            return button;
+        }
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(icon);
+        row.Children.Add(new TextBlock { Text = label, Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        button.Content = row;
+        return button;
+    }
+
+    private static SolidColorBrush BrushFromHex(string hex) => new((Color)ColorConverter.ConvertFromString(hex));
 
     private Point Clamp(Point point) => new(Math.Clamp(point.X, 0, _bitmap.PixelWidth), Math.Clamp(point.Y, 0, _bitmap.PixelHeight));
 
@@ -117,7 +251,7 @@ internal sealed class ScreenshotEditor : Window
     {
         if (!_canvas.CaptureMouse()) return;
         _start = Clamp(e.GetPosition(_canvas));
-        if (_tools.SelectedItem is Tool.Crop)
+        if (_activeTool == Tool.Crop)
         {
             ClearCrop();
             return;
@@ -126,7 +260,7 @@ internal sealed class ScreenshotEditor : Window
         _stroke = new Polyline
         {
             Stroke = new SolidColorBrush(_ink),
-            StrokeThickness = _tools.SelectedItem is Tool.Brush ? width * 2 : width,
+            StrokeThickness = _activeTool == Tool.Brush ? width * 2 : width,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
@@ -143,7 +277,7 @@ internal sealed class ScreenshotEditor : Window
         {
             if (stroke.Points[^1] != point) stroke.Points.Add(point);
         }
-        else if (_tools.SelectedItem is Tool.Crop)
+        else if (_activeTool == Tool.Crop)
         {
             var rect = new Rect(_start, point);
             _crop = rect;
