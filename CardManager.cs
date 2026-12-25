@@ -13,9 +13,9 @@ internal sealed class CardManager
     private readonly List<(CardWindow Window, Rectangle ScreenBounds)> _cards = [];
     private bool _cardsVisible = true;
 
-    public void Add(string path, Rectangle screenBounds, int autoCloseSeconds, bool alwaysOnTop)
+    public void Add(string path, Rectangle screenBounds, int autoCloseSeconds, bool alwaysOnTop, int imageQuality)
     {
-        var card = new CardWindow(path, autoCloseSeconds, alwaysOnTop);
+        var card = new CardWindow(path, autoCloseSeconds, alwaysOnTop, imageQuality);
         _cards.Add((card, screenBounds));
         card.CardClosed += (_, _) =>
         {
@@ -55,8 +55,9 @@ internal sealed class CardManager
                 columnWidth = width;
             }
 
-            NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x - width, y, 0, 0,
-                NativeMethods.SwpNoActivate | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoSize);
+            if (!window.IsEditing)
+                NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x - width, y, 0, 0,
+                    NativeMethods.SwpNoActivate | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoSize);
             y += height + SideGap;
         }
     }

@@ -19,16 +19,19 @@ internal sealed class CardWindow : Window
     private readonly Image _image;
     private Point _imageMouseDown;
     private bool _imagePressed;
+    private readonly int _imageQuality;
     private DispatcherTimer? _autoCloseTimer;
     private Button? _pinButton;
     private MenuItem? _pinMenuItem;
 
     public bool IsManuallyPlaced { get; private set; }
+    public bool IsEditing { get; private set; }
     public event EventHandler? CardClosed;
 
-    public CardWindow(string filePath, int autoCloseSeconds, bool alwaysOnTop)
+    public CardWindow(string filePath, int autoCloseSeconds, bool alwaysOnTop, int imageQuality)
     {
         _filePath = filePath;
+        _imageQuality = imageQuality;
         Width = 202;
         Height = 220;
         WindowStyle = WindowStyle.None;
@@ -70,7 +73,7 @@ internal sealed class CardWindow : Window
             Margin = new Thickness(1),
             SnapsToDevicePixels = true,
             Cursor = Cursors.Hand,
-            ToolTip = "Drag the image into another application"
+            ToolTip = "Double-click to edit or drag into another application"
         };
         _image.MouseLeftButtonDown += ImageMouseDown;
         _image.MouseMove += ImageMouseMove;
@@ -100,7 +103,10 @@ internal sealed class CardWindow : Window
             _autoCloseTimer.Tick += (_, _) => Close();
             _autoCloseTimer.Start();
             MouseEnter += (_, _) => _autoCloseTimer.Stop();
-            MouseLeave += (_, _) => _autoCloseTimer.Start();
+            MouseLeave += (_, _) =>
+            {
+                if (!IsEditing) _autoCloseTimer.Start();
+            };
         }
     }
 
@@ -172,6 +178,7 @@ internal sealed class CardWindow : Window
     private ContextMenu BuildContextMenu()
     {
         var menu = new ContextMenu();
+        menu.Items.Add(MenuItem("Edit", EditImage));
         menu.Items.Add(MenuItem("Open", OpenFile));
         menu.Items.Add(MenuItem("Copy image", CopyImage));
         menu.Items.Add(MenuItem("Show in folder", OpenFolder));
@@ -212,8 +219,8 @@ internal sealed class CardWindow : Window
         if (e.ClickCount == 2)
         {
             _imagePressed = false;
-            OpenFile();
             e.Handled = true;
+            EditImage();
             return;
         }
         _imageMouseDown = e.GetPosition(_image);
@@ -235,6 +242,30 @@ internal sealed class CardWindow : Window
     private void OpenFile()
     {
         if (File.Exists(_filePath)) Process.Start(new ProcessStartInfo(_filePath) { UseShellExecute = true });
+    }
+
+    private void EditImage()
+    {
+        if (IsEditing) return;
+        IsEditing = true;
+        _autoCloseTimer?.Stop();
+        try
+        {
+            var editor = new ScreenshotEditor(_filePath, LoadImage(_filePath), _imageQuality, this);
+            Opacity = 0;
+            editor.ShowDialog();
+            if (editor.SavedImage is { } saved) _image.Source = saved;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Could not edit the screenshot", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            Opacity = 1;
+            IsEditing = false;
+            if (!IsMouseOver) _autoCloseTimer?.Start();
+        }
     }
 
     private void OpenFolder()
@@ -264,10 +295,11 @@ internal sealed class CardWindow : Window
 
     private static BitmapImage LoadImage(string path)
     {
+        using var stream = File.OpenRead(path);
         var image = new BitmapImage();
         image.BeginInit();
         image.CacheOption = BitmapCacheOption.OnLoad;
-        image.UriSource = new Uri(path, UriKind.Absolute);
+        image.StreamSource = stream;
         image.EndInit();
         image.Freeze();
         return image;

@@ -2,7 +2,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
 
-    [string]$PublishDirectory = ""
+    [string]$PublishDirectory = "",
+
+    [switch]$PortableOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,9 +31,6 @@ foreach ($requiredPath in @($executable, $license, $binaryNotice, $dotnetLicense
     }
 }
 
-if (Test-Path -LiteralPath $uploadDirectory) {
-    Remove-Item -LiteralPath $uploadDirectory -Recurse -Force
-}
 New-Item -ItemType Directory -Path $uploadDirectory -Force | Out-Null
 
 $releaseExecutableName = "ScreenCards_$Version.exe"
@@ -41,7 +40,12 @@ $portableArchive = Join-Path $uploadDirectory $portableArchiveName
 $releaseLicense = Join-Path $uploadDirectory "LICENSE.txt"
 $releaseNotices = Join-Path $uploadDirectory "THIRD-PARTY-NOTICES.txt"
 $versionFile = Join-Path $uploadDirectory "version.json"
-Copy-Item -LiteralPath $executable -Destination $releaseExecutable -Force
+if ($PortableOnly -and (Test-Path -LiteralPath $releaseExecutable)) {
+    throw "Move the existing standalone executable out of the upload folder before preparing a portable-only package."
+}
+if (-not $PortableOnly) {
+    Copy-Item -LiteralPath $executable -Destination $releaseExecutable -Force
+}
 Copy-Item -LiteralPath $license -Destination $releaseLicense -Force
 Copy-Item -LiteralPath $thirdPartyNotices -Destination $releaseNotices -Force
 Compress-Archive -LiteralPath $executable, $license, $binaryNotice, $dotnetLicenses -DestinationPath $portableArchive -Force
@@ -49,17 +53,20 @@ Compress-Archive -LiteralPath $executable, $license, $binaryNotice, $dotnetLicen
 $versionParts = $Version -split '-'
 $channel = if ($versionParts.Count -gt 1) { ($versionParts[1] -split '\.')[0] } else { "stable" }
 $build = if ($versionParts.Count -gt 1) { [int](($versionParts[1] -split '\.')[-1]) } else { 0 }
-[ordered]@{
+$releaseInfo = [ordered]@{
     product = "ScreenCards"
     version = $versionParts[0]
     channel = $channel
     build = $build
     tag = "v$Version"
-    executable = $releaseExecutableName
     portable = $portableArchiveName
-} | ConvertTo-Json | Set-Content -LiteralPath $versionFile -Encoding utf8
+}
+if (-not $PortableOnly) { $releaseInfo.executable = $releaseExecutableName }
+$releaseInfo | ConvertTo-Json | Set-Content -LiteralPath $versionFile -Encoding utf8
 
-$hashLines = foreach ($file in @($releaseExecutable, $portableArchive, $releaseLicense, $releaseNotices, $versionFile)) {
+$files = @($portableArchive, $releaseLicense, $releaseNotices, $versionFile)
+if (-not $PortableOnly) { $files += $releaseExecutable }
+$hashLines = foreach ($file in $files) {
     $hash = Get-FileHash -LiteralPath $file -Algorithm SHA256
     "{0}  {1}" -f $hash.Hash.ToLowerInvariant(), [System.IO.Path]::GetFileName($file)
 }

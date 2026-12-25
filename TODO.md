@@ -16,6 +16,20 @@
   - Account for mixed-DPI and differently sized monitors.
   - If the content is taller than the available area, keep the header and action buttons visible and scroll only the settings content.
 
+## Screenshot editor
+
+- [x] Open the screenshot editor on double-clicking a preview card.
+  - Open on the card's monitor, centered within about five-sixths of its working area.
+  - Provide a standard maximize/restore button.
+  - Add a `Back to card` button that restores the card to its exact previous position, including cards moved by hand.
+- [x] Add freehand drawing tools.
+  - Provide a pencil and a brush, with selectable color and stroke width.
+  - Let users undo the last edit.
+- [x] Add rectangular cropping with a visible selection and `Apply` / `Cancel` controls.
+- [x] Add a `Save` button with a disk icon.
+  - Save the changes to the same screenshot file and refresh the card preview.
+  - If the user returns to the card with unsaved edits, let them save, discard, or continue editing.
+
 ## Updates and releases
 
 - [x] Connect the `Check for updates` button to GitHub Releases.

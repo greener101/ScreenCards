@@ -133,7 +133,7 @@ internal sealed class AppController : IDisposable
                 // The saved file remains valid if another process temporarily locks the clipboard.
             }
 
-            _cards.Add(path, screenBounds, _settings.AutoCloseSeconds, _settings.CardsAlwaysOnTop);
+            _cards.Add(path, screenBounds, _settings.AutoCloseSeconds, _settings.CardsAlwaysOnTop, _settings.ImageQuality);
         }
         finally
         {
