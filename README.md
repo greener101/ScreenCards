@@ -43,9 +43,11 @@ dotnet publish .\ScreenCards.csproj -c Release -r win-x64 --self-contained true 
 1. Update `AppVersion.cs` and the version properties in `ScreenCards.csproj`.
 2. Build and test the self-contained release.
 3. Create a tag such as `v1.0.0-beta.15` for Beta or `v1.0.0` for Stable.
-4. Create a GitHub Release for that tag. Mark Beta builds as a prerelease.
+4. Create a GitHub Release for that tag. Use the title format `ScreenCards <tag> - build.<number>`, for example `ScreenCards v1.0.0 - build.20`. Mark Beta builds as a prerelease.
 5. Upload every file prepared in the release `upload` folder.
 6. Keep the generated versioned filenames unchanged so the built-in updater can identify the executable.
+
+In the release description, use a `## Highlights` heading with a short bulleted list. Start each bullet with a bold feature or change name so it stands out in the rendered notes.
 
 To prepare the upload folder automatically after publishing:
 
