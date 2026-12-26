@@ -3,8 +3,8 @@ namespace ScreenCards;
 internal static class AppVersion
 {
     internal const string Number = "1.0.0";
-    internal const string Channel = "Beta";
-    internal const int Build = 19;
-    internal const string Technical = "1.0.0-beta.19";
-    internal static string Display => $"Version {Number}  ·  {Channel}  ·  Build B.{Build}";
+    internal const string Channel = "Stable";
+    internal const int Build = 20;
+    internal const string Technical = Number;
+    internal static string Display => $"Version {Number}  ·  {Channel}  ·  Build {Build}";
 }

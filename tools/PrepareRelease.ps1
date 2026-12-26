@@ -31,6 +31,17 @@ foreach ($requiredPath in @($executable, $license, $binaryNotice, $dotnetLicense
     }
 }
 
+$versionParts = $Version -split '-'
+$channel = if ($versionParts.Count -gt 1) { ($versionParts[1] -split '\.')[0] } else { "stable" }
+$exeVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($executable)
+if (($exeVersion.ProductVersion -split '\+', 2)[0] -ne $Version) {
+    throw "The published executable's product version does not match $Version."
+}
+$build = $exeVersion.FilePrivatePart
+if ($versionParts.Count -gt 1 -and $build -ne [int](($versionParts[1] -split '\.')[-1])) {
+    throw "The published executable's build number does not match $Version."
+}
+
 New-Item -ItemType Directory -Path $uploadDirectory -Force | Out-Null
 
 $releaseExecutableName = "ScreenCards_$Version.exe"
@@ -50,9 +61,6 @@ Copy-Item -LiteralPath $license -Destination $releaseLicense -Force
 Copy-Item -LiteralPath $thirdPartyNotices -Destination $releaseNotices -Force
 Compress-Archive -LiteralPath $executable, $license, $binaryNotice, $dotnetLicenses -DestinationPath $portableArchive -Force
 
-$versionParts = $Version -split '-'
-$channel = if ($versionParts.Count -gt 1) { ($versionParts[1] -split '\.')[0] } else { "stable" }
-$build = if ($versionParts.Count -gt 1) { [int](($versionParts[1] -split '\.')[-1]) } else { 0 }
 $releaseInfo = [ordered]@{
     product = "ScreenCards"
     version = $versionParts[0]

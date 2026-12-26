@@ -16,7 +16,7 @@ public sealed class AppSettings
     public bool CardsAlwaysOnTop { get; set; } = true;
     public bool StartWithWindows { get; set; }
     public bool CheckUpdatesOnStartup { get; set; } = true;
-    public string UpdateChannel { get; set; } = "Beta";
+    public string UpdateChannel { get; set; } = AppVersion.Channel;
     public string GitHubRepository { get; set; } = "greener101/ScreenCards";
     public string SkippedUpdateVersion { get; set; } = string.Empty;
     public DateTimeOffset? LastUpdateCheckUtc { get; set; }
